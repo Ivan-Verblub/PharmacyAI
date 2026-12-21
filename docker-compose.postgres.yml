@@ -1,0 +1,18 @@
+# Локальный PostgreSQL для DataAPI.
+# Запуск: docker compose -f docker-compose.postgres.yml up -d
+# Базу pharmacy_ai, таблицы и индексы DataAPI создаст сам при первом старте.
+services:
+  postgres:
+    image: postgres:17
+    container_name: pharmacy-ai-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - pharmacy-ai-pgdata:/var/lib/postgresql/data
+
+volumes:
+  pharmacy-ai-pgdata:

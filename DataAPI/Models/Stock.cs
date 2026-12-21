@@ -1,6 +1,6 @@
 namespace DataAPI.Models
 {
-    public class Stock
+    public class Stock : IEntity
     {
         public string Id { get; set; } = string.Empty;
         public string ProductId { get; set; } = string.Empty;

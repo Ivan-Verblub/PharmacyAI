@@ -2,8 +2,7 @@ using DataAPI.Common;
 using DataAPI.Infrastructure;
 using DataAPI.Models;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Caching.Memory;
-using Raven.Client.Documents;
+using Microsoft.EntityFrameworkCore;
 
 namespace DataAPI.Controllers;
 
@@ -11,30 +10,32 @@ namespace DataAPI.Controllers;
 [Route("api/[controller]")]
 public class BranchesController : ControllerBase
 {
-    private readonly IRavenDbService _raven;
+    private readonly PharmacyDbContext _db;
+    private readonly IDataCache _cache;
 
-    public BranchesController(IRavenDbService raven)
+    public BranchesController(PharmacyDbContext db, IDataCache cache)
     {
-        _raven = raven;
+        _db = db;
+        _cache = cache;
     }
 
     [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<Branch>>> GetAll()
+    public async Task<ActionResult<IReadOnlyList<Branch>>> GetAll(CancellationToken cancellationToken)
     {
         var cacheKey = CacheKeys.All(CacheKeys.Branches);
 
-        if (_raven.Cache.TryGetValue(cacheKey, out IReadOnlyList<Branch>? cached))
+        if (_cache.TryGet(cacheKey, out IReadOnlyList<Branch>? cached))
         {
             return Ok(cached);
         }
 
-        using var session = _raven.OpenSession();
-
-        var items = await session.Query<Branch>()
+        var items = await _db.Branches
+            .AsNoTracking()
             .OrderBy(x => x.Name)
-            .ToListAsync();
+            .ThenBy(x => x.Id)
+            .ToListAsync(cancellationToken);
 
-        CacheResult(cacheKey, items);
+        _cache.Set<IReadOnlyList<Branch>>(cacheKey, items, CacheKeys.Branches);
 
         return Ok(items);
     }
@@ -45,55 +46,68 @@ public class BranchesController : ControllerBase
         [FromQuery] int pageSize = 20,
         [FromQuery] string? search = null,
         [FromQuery] string? sortBy = null,
-        [FromQuery] bool sortDescending = false)
+        [FromQuery] bool sortDescending = false,
+        CancellationToken cancellationToken = default)
     {
-        if (page < 1) page = 1;
-        if (pageSize < 1) pageSize = 20;
-        if (pageSize > 200) pageSize = 200;
+        (page, pageSize) = QueryHelpers.NormalizePaging(page, pageSize);
 
-        using var session = _raven.OpenSession();
-
-        var items = await session.Query<Branch>().ToListAsync();
+        var query = _db.Branches.AsNoTracking();
 
         if (!string.IsNullOrWhiteSpace(search))
         {
-            items = items
-                .Where(x => x.Name.Contains(search, StringComparison.OrdinalIgnoreCase)
-                         || x.Code.Contains(search, StringComparison.OrdinalIgnoreCase))
-                .ToList();
+            var pattern = QueryHelpers.ContainsPattern(search);
+            query = query.Where(x => EF.Functions.ILike(x.Name, pattern)
+                                  || EF.Functions.ILike(x.Code, pattern));
         }
 
-        Func<Branch, object> key = sortBy switch
+        IOrderedQueryable<Branch> ordered = sortBy switch
         {
-            nameof(Branch.Code) => x => x.Code,
-            nameof(Branch.Address) => x => x.Address,
-            nameof(Branch.IsActive) => x => x.IsActive,
-            _ => x => x.Name
+            nameof(Branch.Code) => sortDescending
+                ? query.OrderByDescending(x => x.Code)
+                : query.OrderBy(x => x.Code),
+
+            nameof(Branch.Address) => sortDescending
+                ? query.OrderByDescending(x => x.Address)
+                : query.OrderBy(x => x.Address),
+
+            nameof(Branch.IsActive) => sortDescending
+                ? query.OrderByDescending(x => x.IsActive)
+                : query.OrderBy(x => x.IsActive),
+
+            _ => sortDescending
+                ? query.OrderByDescending(x => x.Name)
+                : query.OrderBy(x => x.Name)
         };
 
-        items = (sortDescending ? items.OrderByDescending(key) : items.OrderBy(key)).ToList();
+        var totalCount = await query.CountAsync(cancellationToken);
+
+        var items = await ordered
+            .ThenBy(x => x.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(cancellationToken);
 
         return Ok(new PagedResult<Branch>
         {
-            Items = items.Skip((page - 1) * pageSize).Take(pageSize).ToList(),
-            TotalCount = items.Count,
+            Items = items,
+            TotalCount = totalCount,
             Page = page,
             PageSize = pageSize
         });
     }
 
     [HttpGet("{id}")]
-    public async Task<ActionResult<Branch>> GetById(string id)
+    public async Task<ActionResult<Branch>> GetById(string id, CancellationToken cancellationToken)
     {
-        using var session = _raven.OpenSession();
-
-        var branch = await session.LoadAsync<Branch>(id);
+        var branch = await _db.Branches
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
         return branch is null ? NotFound() : Ok(branch);
     }
 
     [HttpPost]
-    public async Task<ActionResult<Branch>> Create(Branch branch)
+    public async Task<ActionResult<Branch>> Create(Branch branch, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(branch.Name))
         {
@@ -102,18 +116,16 @@ public class BranchesController : ControllerBase
 
         branch.Id = Guid.NewGuid().ToString();
 
-        using var session = _raven.OpenSession();
+        _db.Branches.Add(branch);
+        await _db.SaveChangesAsync(cancellationToken);
 
-        await session.StoreAsync(branch, branch.Id);
-        await session.SaveChangesAsync();
-
-        _raven.InvalidateCache(CacheKeys.Branches);
+        _cache.Invalidate(CacheKeys.Branches);
 
         return Ok(branch);
     }
 
     [HttpPut("{id}")]
-    public async Task<IActionResult> Update(string id, Branch branch)
+    public async Task<IActionResult> Update(string id, Branch branch, CancellationToken cancellationToken)
     {
         if (id != branch.Id)
         {
@@ -125,9 +137,7 @@ public class BranchesController : ControllerBase
             return BadRequest("Наименование филиала обязательно.");
         }
 
-        using var session = _raven.OpenSession();
-
-        var existing = await session.LoadAsync<Branch>(id);
+        var existing = await _db.Branches.FindAsync([id], cancellationToken);
 
         if (existing is null)
         {
@@ -139,58 +149,41 @@ public class BranchesController : ControllerBase
         existing.Address = branch.Address;
         existing.IsActive = branch.IsActive;
 
-        await session.SaveChangesAsync();
+        await _db.SaveChangesAsync(cancellationToken);
 
-        _raven.InvalidateCache(CacheKeys.Branches);
+        _cache.Invalidate(CacheKeys.Branches);
 
         return NoContent();
     }
 
     [HttpDelete("{id}")]
-    public async Task<IActionResult> Delete(string id)
+    public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
     {
         if (id == Branch.DefaultId)
         {
             return Conflict("Основной филиал нельзя удалить.");
         }
 
-        using var session = _raven.OpenSession();
-
-        var existing = await session.LoadAsync<Branch>(id);
+        var existing = await _db.Branches.FindAsync([id], cancellationToken);
 
         if (existing is null)
         {
             return NotFound();
         }
 
-        var used = await session.Query<Flow>().AnyAsync(x => x.BranchId == id)
-                || await session.Query<Stock>().AnyAsync(x => x.BranchId == id);
+        var used = await _db.Flows.AnyAsync(x => x.BranchId == id, cancellationToken)
+                || await _db.Stocks.AnyAsync(x => x.BranchId == id, cancellationToken);
 
         if (used)
         {
             return Conflict("Филиал используется в движениях или остатках. Сделайте его неактивным.");
         }
 
-        session.Delete(existing);
-        await session.SaveChangesAsync();
+        _db.Branches.Remove(existing);
+        await _db.SaveChangesAsync(cancellationToken);
 
-        _raven.InvalidateCache(CacheKeys.Branches);
+        _cache.Invalidate(CacheKeys.Branches);
 
         return NoContent();
-    }
-
-    private void CacheResult<T>(string key, T value)
-    {
-        _raven.Cache.Set(key, value, TimeSpan.FromMinutes(5));
-
-        var indexKey = CacheKeys.IndexKey(CacheKeys.Branches);
-
-        var keys = _raven.Cache.TryGetValue(indexKey, out List<string>? existingKeys)
-            ? existingKeys ?? []
-            : [];
-
-        keys.Add(key);
-
-        _raven.Cache.Set(indexKey, keys, TimeSpan.FromMinutes(5));
     }
 }

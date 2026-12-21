@@ -1,11 +1,8 @@
-﻿using DataAPI.Common;
+using DataAPI.Common;
 using DataAPI.Infrastructure;
 using DataAPI.Models;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Caching.Memory;
-using Raven.Client.Documents;
-using Raven.Client.Documents.Linq;
-using Raven.Client.Documents.Session;
+using Microsoft.EntityFrameworkCore;
 
 namespace DataAPI.Controllers;
 
@@ -13,46 +10,47 @@ namespace DataAPI.Controllers;
 [Route("api/[controller]")]
 public class FlowsController : ControllerBase
 {
-    private readonly IRavenDbService _raven;
+    private readonly PharmacyDbContext _db;
+    private readonly IDataCache _cache;
 
-    public FlowsController(IRavenDbService raven)
+    public FlowsController(PharmacyDbContext db, IDataCache cache)
     {
-        _raven = raven;
+        _db = db;
+        _cache = cache;
     }
 
     [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<Flow>>> GetAll()
+    public async Task<ActionResult<IReadOnlyList<Flow>>> GetAll(CancellationToken cancellationToken)
     {
         var cacheKey = CacheKeys.All(CacheKeys.Flows);
 
-        if (_raven.Cache.TryGetValue(cacheKey, out IReadOnlyList<Flow>? cached))
+        if (_cache.TryGet(cacheKey, out IReadOnlyList<Flow>? cached))
         {
             return Ok(cached);
         }
 
-        using var session = _raven.OpenSession();
-
-        var items = await session.Query<Flow>()
+        var items = await _db.Flows
+            .AsNoTracking()
             .OrderByDescending(x => x.Date)
-            .ToListAsync();
+            .ThenBy(x => x.Id)
+            .ToListAsync(cancellationToken);
 
-        CacheResult(cacheKey, items, CacheKeys.Flows);
+        _cache.Set<IReadOnlyList<Flow>>(cacheKey, items, CacheKeys.Flows);
 
         return Ok(items);
     }
 
     [HttpGet("paged")]
     public async Task<ActionResult<PagedResult<Flow>>> GetPaged(
-    [FromQuery] int page = 1,
-    [FromQuery] int pageSize = 20,
-    [FromQuery] string? search = null,
-    [FromQuery] string? sortBy = null,
-    [FromQuery] bool sortDescending = false,
-    [FromQuery] string? branchId = null)
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        [FromQuery] string? search = null,
+        [FromQuery] string? sortBy = null,
+        [FromQuery] bool sortDescending = false,
+        [FromQuery] string? branchId = null,
+        CancellationToken cancellationToken = default)
     {
-        if (page < 1) page = 1;
-        if (pageSize < 1) pageSize = 20;
-        if (pageSize > 200) pageSize = 200;
+        (page, pageSize) = QueryHelpers.NormalizePaging(page, pageSize);
 
         var productId = search;
 
@@ -64,14 +62,12 @@ public class FlowsController : ControllerBase
             sortBy,
             sortDescending);
 
-        if (_raven.Cache.TryGetValue(cacheKey, out PagedResult<Flow>? cached))
+        if (_cache.TryGet(cacheKey, out PagedResult<Flow>? cached))
         {
             return Ok(cached);
         }
 
-        using var session = _raven.OpenSession();
-
-        var query = session.Query<Flow>();
+        var query = _db.Flows.AsNoTracking();
 
         if (!string.IsNullOrWhiteSpace(productId))
         {
@@ -83,14 +79,13 @@ public class FlowsController : ControllerBase
             query = query.Where(x => x.BranchId == branchId);
         }
 
-        query = ApplySorting(query, sortBy, sortDescending);
+        var totalCount = await query.CountAsync(cancellationToken);
 
-        var totalCount = await query.CountAsync();
-
-        var items = await query
+        var items = await ApplySorting(query, sortBy, sortDescending)
+            .ThenBy(x => x.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         var result = new PagedResult<Flow>
         {
@@ -100,22 +95,18 @@ public class FlowsController : ControllerBase
             PageSize = pageSize
         };
 
-        CacheResult(cacheKey, result, CacheKeys.Flows);
+        _cache.Set(cacheKey, result, CacheKeys.Flows);
 
         return Ok(result);
     }
 
-    private static IRavenQueryable<Flow> ApplySorting(
-    IRavenQueryable<Flow> query,
-    string? sortBy,
-    bool sortDescending)
+    private static IOrderedQueryable<Flow> ApplySorting(
+        IQueryable<Flow> query,
+        string? sortBy,
+        bool sortDescending)
     {
         return sortBy switch
         {
-            nameof(Flow.Date) => sortDescending
-                ? query.OrderByDescending(x => x.Date)
-                : query.OrderBy(x => x.Date),
-
             nameof(Flow.BranchId) => sortDescending
                 ? query.OrderByDescending(x => x.BranchId)
                 : query.OrderBy(x => x.BranchId),
@@ -139,110 +130,84 @@ public class FlowsController : ControllerBase
     }
 
     [HttpGet("count")]
-    public async Task<ActionResult<int>> GetCount()
+    public async Task<ActionResult<int>> GetCount(CancellationToken cancellationToken)
     {
         var cacheKey = CacheKeys.Count(CacheKeys.Flows);
 
-        if (_raven.Cache.TryGetValue(cacheKey, out int cached))
+        if (_cache.TryGet(cacheKey, out int cached))
         {
             return Ok(cached);
         }
 
-        using var session = _raven.OpenSession();
+        var count = await _db.Flows.CountAsync(cancellationToken);
 
-        var count = await session.Query<Flow>().CountAsync();
-
-        CacheResult(cacheKey, count, CacheKeys.Flows);
+        _cache.Set(cacheKey, count, CacheKeys.Flows);
 
         return Ok(count);
     }
 
     [HttpGet("{id}")]
-    public async Task<ActionResult<Flow>> GetById(string id)
+    public async Task<ActionResult<Flow>> GetById(string id, CancellationToken cancellationToken)
     {
         var cacheKey = CacheKeys.ById(CacheKeys.Flows, id);
 
-        if (_raven.Cache.TryGetValue(cacheKey, out Flow? cached))
+        if (_cache.TryGet(cacheKey, out Flow? cached))
         {
             return cached is null ? NotFound() : Ok(cached);
         }
 
-        using var session = _raven.OpenSession();
+        var flow = await _db.Flows
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
-        var flow = await session.LoadAsync<Flow>(id);
-
-        CacheResult(cacheKey, flow, CacheKeys.Flows);
+        _cache.Set(cacheKey, flow, CacheKeys.Flows);
 
         return flow is null ? NotFound() : Ok(flow);
     }
 
     [HttpPost]
-    public async Task<ActionResult<Flow>> Create(Flow flow)
+    public async Task<ActionResult<Flow>> Create(Flow flow, CancellationToken cancellationToken)
     {
-        using var session = _raven.OpenSession();
+        var validationError = await ValidateAsync(flow, cancellationToken);
 
-        var product = await session.LoadAsync<Product>(flow.ProductId);
-
-        if (product is null)
+        if (validationError is not null)
         {
-            return BadRequest($"Product '{flow.ProductId}' does not exist.");
-        }
-
-        if (string.IsNullOrWhiteSpace(flow.BranchId))
-        {
-            flow.BranchId = Branch.DefaultId;
-        }
-
-        if (await session.LoadAsync<Branch>(flow.BranchId) is null)
-        {
-            return BadRequest($"Branch '{flow.BranchId}' does not exist.");
+            return BadRequest(validationError);
         }
 
         flow.Id = Guid.NewGuid().ToString();
 
-        await session.StoreAsync(flow, flow.Id);
-        await session.SaveChangesAsync();
+        _db.Flows.Add(flow);
+        await _db.SaveChangesAsync(cancellationToken);
 
-        _raven.InvalidateCache(CacheKeys.Flows);
+        _cache.Invalidate(CacheKeys.Flows);
 
         return CreatedAtAction(nameof(GetById), new { id = flow.Id }, flow);
     }
 
     [HttpPut("{id}")]
-    public async Task<IActionResult> Update(string id, Flow flow)
+    public async Task<IActionResult> Update(string id, Flow flow, CancellationToken cancellationToken)
     {
         if (id != flow.Id)
         {
             return BadRequest("Route ID and body ID must match.");
         }
 
-        using var session = _raven.OpenSession();
-
-        var existing = await session.LoadAsync<Flow>(id);
+        var existing = await _db.Flows.FindAsync([id], cancellationToken);
 
         if (existing is null)
         {
             return NotFound();
         }
 
-        var product = await session.LoadAsync<Product>(flow.ProductId);
+        var validationError = await ValidateAsync(flow, cancellationToken);
 
-        if (product is null)
+        if (validationError is not null)
         {
-            return BadRequest($"Product '{flow.ProductId}' does not exist.");
+            return BadRequest(validationError);
         }
 
         existing.Date = flow.Date;
-        if (string.IsNullOrWhiteSpace(flow.BranchId))
-        {
-            flow.BranchId = Branch.DefaultId;
-        }
-
-        if (await session.LoadAsync<Branch>(flow.BranchId) is null)
-        {
-            return BadRequest($"Branch '{flow.BranchId}' does not exist.");
-        }
-
         existing.ProductId = flow.ProductId;
         existing.BranchId = flow.BranchId;
         existing.QuantityIncome = flow.QuantityIncome;
@@ -250,45 +215,48 @@ public class FlowsController : ControllerBase
         existing.ReserveIncome = flow.ReserveIncome;
         existing.ReserveOutcome = flow.ReserveOutcome;
 
-        await session.SaveChangesAsync();
+        await _db.SaveChangesAsync(cancellationToken);
 
-        _raven.InvalidateCache(CacheKeys.Flows);
+        _cache.Invalidate(CacheKeys.Flows);
 
         return NoContent();
     }
 
     [HttpDelete("{id}")]
-    public async Task<IActionResult> Delete(string id)
+    public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
     {
-        using var session = _raven.OpenSession();
-
-        var existing = await session.LoadAsync<Flow>(id);
+        var existing = await _db.Flows.FindAsync([id], cancellationToken);
 
         if (existing is null)
         {
             return NotFound();
         }
 
-        session.Delete(existing);
-        await session.SaveChangesAsync();
+        _db.Flows.Remove(existing);
+        await _db.SaveChangesAsync(cancellationToken);
 
-        _raven.InvalidateCache(CacheKeys.Flows);
+        _cache.Invalidate(CacheKeys.Flows);
 
         return NoContent();
     }
 
-    private void CacheResult<T>(string key, T value, string entity)
+    private async Task<string?> ValidateAsync(Flow flow, CancellationToken cancellationToken)
     {
-        _raven.Cache.Set(key, value, TimeSpan.FromMinutes(5));
+        if (!await _db.Products.AnyAsync(x => x.Id == flow.ProductId, cancellationToken))
+        {
+            return $"Product '{flow.ProductId}' does not exist.";
+        }
 
-        var indexKey = CacheKeys.IndexKey(entity);
+        if (string.IsNullOrWhiteSpace(flow.BranchId))
+        {
+            flow.BranchId = Branch.DefaultId;
+        }
 
-        var keys = _raven.Cache.TryGetValue(indexKey, out List<string>? existingKeys)
-            ? existingKeys ?? []
-            : [];
+        if (!await _db.Branches.AnyAsync(x => x.Id == flow.BranchId, cancellationToken))
+        {
+            return $"Branch '{flow.BranchId}' does not exist.";
+        }
 
-        keys.Add(key);
-
-        _raven.Cache.Set(indexKey, keys, TimeSpan.FromMinutes(5));
+        return null;
     }
 }

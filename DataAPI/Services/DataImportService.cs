@@ -1,24 +1,31 @@
-﻿using DataAPI.Infrastructure;
-using DataAPI.Services;
 using DataAPI.Common;
+using DataAPI.Infrastructure;
 using DataAPI.Models;
-using Raven.Client.Documents;
-using Raven.Client.Documents.Operations;
-using Raven.Client.Documents.Session;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 
 namespace DataAPI.Services;
 
+/// <summary>
+/// Импорт справочников и регистров из файлов. Таблица полностью заменяется
+/// содержимым файла в одной транзакции: если чтение файла или запись
+/// завершились ошибкой, прежние данные остаются без изменений.
+/// </summary>
 public class DataImportService
 {
-    private readonly IRavenDbService _raven;
+    private readonly PharmacyDbContext _db;
     private readonly FileImportReader _reader;
+    private readonly IDataCache _cache;
 
     public DataImportService(
-        IRavenDbService raven,
-        FileImportReader reader)
+        PharmacyDbContext db,
+        FileImportReader reader,
+        IDataCache cache)
     {
-        _raven = raven;
+        _db = db;
         _reader = reader;
+        _cache = cache;
     }
 
     public async Task<int> ImportAsync(
@@ -26,187 +33,102 @@ public class DataImportService
         ImportSettings settings,
         CancellationToken cancellationToken = default)
     {
-        var collectionName = GetCollectionName(entityType);
-
-        await ClearCollectionAsync(
-            collectionName,
-            cancellationToken);
-
-        using var session = _raven.OpenSession();
-
+        // Сначала читаем файл, и только потом трогаем базу.
         var importedCount = entityType switch
         {
-            "Product" => await ImportProductsAsync(
-                session,
-                settings,
+            "Product" => await ReplaceAllAsync(
+                await _reader.ReadProductsAsync(settings, cancellationToken),
+                CacheKeys.Products,
                 cancellationToken),
 
-            "Flow" => await ImportFlowsAsync(
-                session,
-                settings,
+            "Flow" => await ReplaceAllAsync(
+                await _reader.ReadFlowsAsync(settings, cancellationToken),
+                CacheKeys.Flows,
                 cancellationToken),
 
-            "Stock" => await ImportStocksAsync(
-                session,
-                settings,
+            "Stock" => await ReplaceAllAsync(
+                await _reader.ReadStocksAsync(settings, cancellationToken),
+                CacheKeys.Stocks,
                 cancellationToken),
 
-            "Branch" => await ImportBranchAsync(
-                session,
-                settings,
-                cancellationToken),
+            "Branch" => await ReplaceAllAsync(
+                await _reader.ReadBranchesAsync(settings, cancellationToken),
+                CacheKeys.Branches,
+                cancellationToken,
+                restoreDefaults: true),
 
-            "Unit" => await ImportUnitAsync(
-                session,
-                settings,
-                cancellationToken),
+            "Unit" => await ReplaceAllAsync(
+                await _reader.ReadUnitsAsync(settings, cancellationToken),
+                CacheKeys.Units,
+                cancellationToken,
+                restoreDefaults: true),
 
             _ => throw new NotSupportedException(
                 $"Неизвестный тип импорта: {entityType}")
         };
-
-        await session.SaveChangesAsync(cancellationToken);
 
         return importedCount;
     }
 
-    private static string GetCollectionName(string entityType)
+    private async Task<int> ReplaceAllAsync<T>(
+        IReadOnlyCollection<T> source,
+        string cacheEntity,
+        CancellationToken cancellationToken,
+        bool restoreDefaults = false)
+        where T : class, IEntity
     {
-        return entityType switch
-        {
-            "Product" => "Products",
-            "Flow" => "Flows",
-            "Stock" => "Stocks",
-            _ => throw new NotSupportedException(
-                $"Неизвестный тип импорта: {entityType}")
-        };
-    }
-
-    private async Task ClearCollectionAsync(
-        string collectionName,
-        CancellationToken cancellationToken)
-    {
-        using var session = _raven.OpenSession();
-
-        var operation = new DeleteByQueryOperation(
-            $"from '{collectionName}'");
-
-        var operationId = session.Advanced.DocumentStore.Operations
-            .SendAsync(operation, null, cancellationToken);
-
-        var operationResult = await operationId;
-
-        await operationResult.WaitForCompletionAsync(cancellationToken);
-    }
-
-    private async Task<int> ImportProductsAsync(
-        IAsyncDocumentSession session,
-        ImportSettings settings,
-        CancellationToken cancellationToken)
-    {
-        var items = await _reader.ReadProductsAsync(
-            settings,
-            cancellationToken);
-
-        foreach (var item in items)
+        foreach (var item in source)
         {
             if (string.IsNullOrWhiteSpace(item.Id))
             {
                 item.Id = Guid.NewGuid().ToString();
             }
-
-            await session.StoreAsync(item, item.Id, cancellationToken);
         }
 
-        return items.Count;
-    }
-    private async Task<int> ImportBranchAsync(
-        IAsyncDocumentSession session,
-        ImportSettings settings,
-        CancellationToken cancellationToken)
-    {
-        var items = await _reader.ReadBranchesAsync(
-            settings,
-            cancellationToken);
+        // При повторе идентификатора в файле побеждает последняя строка
+        // (так же, как при перезаписи документа в RavenDB).
+        var items = source
+            .GroupBy(x => x.Id)
+            .Select(g => g.Last())
+            .ToList();
 
-        foreach (var item in items)
+        var set = _db.Set<T>();
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
+
+        await set.ExecuteDeleteAsync(cancellationToken);
+
+        _db.ChangeTracker.AutoDetectChangesEnabled = false;
+
+        try
         {
-            if (string.IsNullOrWhiteSpace(item.Id))
-            {
-                item.Id = Guid.NewGuid().ToString();
-            }
-
-            await session.StoreAsync(item, item.Id, cancellationToken);
+            set.AddRange(items);
+            await _db.SaveChangesAsync(cancellationToken);
         }
-
-        return items.Count;
-    }
-
-    private async Task<int> ImportUnitAsync(
-        IAsyncDocumentSession session,
-        ImportSettings settings,
-        CancellationToken cancellationToken)
-    {
-        var items = await _reader.ReadUnitsAsync(
-            settings,
-            cancellationToken);
-
-        foreach (var item in items)
+        finally
         {
-            if (string.IsNullOrWhiteSpace(item.Id))
-            {
-                item.Id = Guid.NewGuid().ToString();
-            }
-
-            await session.StoreAsync(item, item.Id, cancellationToken);
+            _db.ChangeTracker.AutoDetectChangesEnabled = true;
+            _db.ChangeTracker.Clear();
         }
 
-        return items.Count;
-    }
-
-    private async Task<int> ImportFlowsAsync(
-        IAsyncDocumentSession session,
-        ImportSettings settings,
-        CancellationToken cancellationToken)
-    {
-        var items = await _reader.ReadFlowsAsync(
-            settings,
-            cancellationToken);
-
-        foreach (var item in items)
+        if (restoreDefaults)
         {
-            if (string.IsNullOrWhiteSpace(item.Id))
-            {
-                item.Id = Guid.NewGuid().ToString();
-            }
+            // Филиал «Основной» и единица «шт.» обязательны для остальных данных.
+            var connection = (NpgsqlConnection)_db.Database.GetDbConnection();
+            var npgsqlTransaction = (NpgsqlTransaction)transaction.GetDbTransaction();
 
-            await session.StoreAsync(item, item.Id, cancellationToken);
+            await DatabaseInitializer.SeedDefaultsAsync(connection, npgsqlTransaction, cancellationToken);
         }
 
-        return items.Count;
-    }
+        await transaction.CommitAsync(cancellationToken);
 
-    private async Task<int> ImportStocksAsync(
-        IAsyncDocumentSession session,
-        ImportSettings settings,
-        CancellationToken cancellationToken)
-    {
-        var items = await _reader.ReadStocksAsync(
-            settings,
-            cancellationToken);
+        _cache.Invalidate(cacheEntity);
 
-        foreach (var item in items)
+        if (cacheEntity == CacheKeys.Units)
         {
-            if (string.IsNullOrWhiteSpace(item.Id))
-            {
-                item.Id = Guid.NewGuid().ToString();
-            }
-
-            await session.StoreAsync(item, item.Id, cancellationToken);
+            _cache.Invalidate(CacheKeys.Products);
         }
 
         return items.Count;
     }
-
-
 }

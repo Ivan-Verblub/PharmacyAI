@@ -1,7 +1,6 @@
+using DataAPI.Infrastructure;
 using DataAPI.Models;
-using Raven.Client.Documents;
-using Raven.Client.Documents.Linq;
-using Raven.Client.Documents.Session;
+using Microsoft.EntityFrameworkCore;
 
 namespace DataAPI.Services;
 
@@ -66,8 +65,14 @@ public class RecommendationPreparationService
 {
     private const int MaxHistoryDays = 3 * 366;
 
+    private readonly PharmacyDbContext _db;
+
+    public RecommendationPreparationService(PharmacyDbContext db)
+    {
+        _db = db;
+    }
+
     public async Task<RecommendationPrompt> BuildPromptAsync(
-        IAsyncDocumentSession session,
         RecommendationAnalysisRequest request,
         AnalysisSettings settings,
         CancellationToken cancellationToken = default)
@@ -112,13 +117,18 @@ public class RecommendationPreparationService
         var daysUntilStart = Math.Max(0, (purchaseFrom - today).Days);
         var serviceLevelZ = settings.ServiceLevelZ > 0 ? settings.ServiceLevelZ : 1.65;
 
-        var products = await session.Query<Product>()
+        var products = await _db.Products
+            .AsNoTracking()
+            .OrderBy(x => x.Name)
             .ToListAsync(cancellationToken);
 
-        var units = (await session.Query<Unit>().ToListAsync(cancellationToken))
-            .ToDictionary(x => x.Id);
+        var units = await _db.Units
+            .AsNoTracking()
+            .ToDictionaryAsync(x => x.Id, cancellationToken);
 
-        var allBranches = await session.Query<Branch>()
+        var allBranches = await _db.Branches
+            .AsNoTracking()
+            .OrderBy(x => x.Name)
             .ToListAsync(cancellationToken);
 
         var branches = request.BranchIds.Count > 0
@@ -133,11 +143,17 @@ public class RecommendationPreparationService
         var branchIds = branches.Select(x => x.Id).ToList();
         var analysisToExclusive = analysisTo.AddDays(1);
 
-        var flows = await session.Query<Flow>()
+        // Фильтры по периоду и филиалам выполняются в PostgreSQL
+        // (индексы ix_flows_branch_date, ix_stocks_branch_id).
+        var flows = await _db.Flows
+            .AsNoTracking()
             .Where(x => x.Date >= analysisFrom && x.Date < analysisToExclusive)
+            .Where(x => branchIds.Contains(x.BranchId))
             .ToListAsync(cancellationToken);
 
-        var stocks = await session.Query<Stock>()
+        var stocks = await _db.Stocks
+            .AsNoTracking()
+            .Where(x => branchIds.Contains(x.BranchId))
             .ToListAsync(cancellationToken);
 
         var flowsByKey = flows
@@ -447,26 +463,17 @@ public class RecommendationPreparationService
     }
 
     public async Task SaveRecommendationsAsync(
-        IAsyncDocumentSession session,
         RecommendationPrompt prompt,
         IReadOnlyList<ProductForecastContext> contexts,
         CancellationToken cancellationToken = default)
     {
-        // Удаляем только рекомендации пересчитываемых филиалов.
-        var existing = await session.Query<Recommendation>()
-            .ToListAsync(cancellationToken);
+        var branchIds = prompt.BranchIds.ToList();
 
-        foreach (var recommendation in existing
-            .Where(x => prompt.BranchIds.Contains(NormalizeBranch(x.BranchId))))
-        {
-            session.Delete(recommendation);
-        }
-
-        foreach (var context in contexts)
+        var recommendations = contexts.Select(context =>
         {
             var ratio = Math.Max(1, context.PurchaseUnitRatio);
 
-            var recommendation = new Recommendation
+            return new Recommendation
             {
                 Id = Guid.NewGuid().ToString(),
                 Date = prompt.TargetDate,
@@ -483,11 +490,22 @@ public class RecommendationPreparationService
                 PurchaseTo = prompt.PurchaseTo,
                 PurchasePeriod = prompt.PurchasePeriod
             };
+        }).ToList();
 
-            await session.StoreAsync(recommendation, recommendation.Id, cancellationToken);
-        }
+        // Замена рекомендаций пересчитываемых филиалов выполняется атомарно:
+        // при ошибке остаются прежние рекомендации.
+        await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
 
-        await session.SaveChangesAsync(cancellationToken);
+        await _db.Recommendations
+            .Where(x => branchIds.Contains(x.BranchId))
+            .ExecuteDeleteAsync(cancellationToken);
+
+        _db.Recommendations.AddRange(recommendations);
+        await _db.SaveChangesAsync(cancellationToken);
+
+        await transaction.CommitAsync(cancellationToken);
+
+        _db.ChangeTracker.Clear();
     }
 
     private static string NormalizeBranch(string? branchId) =>

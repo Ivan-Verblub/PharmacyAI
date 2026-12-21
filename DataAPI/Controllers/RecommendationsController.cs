@@ -1,13 +1,9 @@
-﻿using DataAPI.Common;
+using DataAPI.Common;
 using DataAPI.Infrastructure;
 using DataAPI.Models;
 using DataAPI.Services;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Caching.Memory;
-using Raven.Client.Documents;
-using Raven.Client.Documents.Linq;
-using Raven.Client.Documents.Session;
-using System;
+using Microsoft.EntityFrameworkCore;
 
 namespace DataAPI.Controllers;
 
@@ -15,56 +11,58 @@ namespace DataAPI.Controllers;
 [Route("api/[controller]")]
 public class RecommendationsController : ControllerBase
 {
-    private readonly IRavenDbService _raven;
+    private readonly PharmacyDbContext _db;
+    private readonly IDataCache _cache;
     private readonly RecommendationPreparationService _recommendationPreparationService;
     private readonly RecommendationAnalysisService _recommendationAnalysisService;
     private readonly IntegrationSettingsStore _settingsStore;
 
     public RecommendationsController(
-        IRavenDbService raven,
+        PharmacyDbContext db,
+        IDataCache cache,
         RecommendationPreparationService recommendationPreparationService,
         RecommendationAnalysisService recommendationAnalysisService,
         IntegrationSettingsStore settingsStore)
     {
-        _settingsStore = settingsStore;
-        _raven = raven;
+        _db = db;
+        _cache = cache;
         _recommendationPreparationService = recommendationPreparationService;
         _recommendationAnalysisService = recommendationAnalysisService;
+        _settingsStore = settingsStore;
     }
 
     [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<Recommendation>>> GetAll()
+    public async Task<ActionResult<IReadOnlyList<Recommendation>>> GetAll(CancellationToken cancellationToken)
     {
         var cacheKey = CacheKeys.All(CacheKeys.Recommendations);
 
-        if (_raven.Cache.TryGetValue(cacheKey, out IReadOnlyList<Recommendation>? cached))
+        if (_cache.TryGet(cacheKey, out IReadOnlyList<Recommendation>? cached))
         {
             return Ok(cached);
         }
 
-        using var session = _raven.OpenSession();
-
-        var items = await session.Query<Recommendation>()
+        var items = await _db.Recommendations
+            .AsNoTracking()
             .OrderByDescending(x => x.Date)
-            .ToListAsync();
+            .ThenBy(x => x.Id)
+            .ToListAsync(cancellationToken);
 
-        CacheResult(cacheKey, items, CacheKeys.Recommendations);
+        _cache.Set<IReadOnlyList<Recommendation>>(cacheKey, items, CacheKeys.Recommendations);
 
         return Ok(items);
     }
 
     [HttpGet("paged")]
     public async Task<ActionResult<PagedResult<Recommendation>>> GetPaged(
-    [FromQuery] int page = 1,
-    [FromQuery] int pageSize = 20,
-    [FromQuery] string? search = null,
-    [FromQuery] string? sortBy = null,
-    [FromQuery] bool sortDescending = false,
-    [FromQuery] string? branchId = null)
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        [FromQuery] string? search = null,
+        [FromQuery] string? sortBy = null,
+        [FromQuery] bool sortDescending = false,
+        [FromQuery] string? branchId = null,
+        CancellationToken cancellationToken = default)
     {
-        if (page < 1) page = 1;
-        if (pageSize < 1) pageSize = 20;
-        if (pageSize > 200) pageSize = 200;
+        (page, pageSize) = QueryHelpers.NormalizePaging(page, pageSize);
 
         var productId = search;
 
@@ -76,14 +74,12 @@ public class RecommendationsController : ControllerBase
             sortBy,
             sortDescending);
 
-        if (_raven.Cache.TryGetValue(cacheKey, out PagedResult<Recommendation>? cached))
+        if (_cache.TryGet(cacheKey, out PagedResult<Recommendation>? cached))
         {
             return Ok(cached);
         }
 
-        using var session = _raven.OpenSession();
-
-        var query = session.Query<Recommendation>();
+        var query = _db.Recommendations.AsNoTracking();
 
         if (!string.IsNullOrWhiteSpace(productId))
         {
@@ -95,14 +91,13 @@ public class RecommendationsController : ControllerBase
             query = query.Where(x => x.BranchId == branchId);
         }
 
-        query = ApplySorting(query, sortBy, sortDescending);
+        var totalCount = await query.CountAsync(cancellationToken);
 
-        var totalCount = await query.CountAsync();
-
-        var items = await query
+        var items = await ApplySorting(query, sortBy, sortDescending)
+            .ThenBy(x => x.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         var result = new PagedResult<Recommendation>
         {
@@ -112,22 +107,18 @@ public class RecommendationsController : ControllerBase
             PageSize = pageSize
         };
 
-        CacheResult(cacheKey, result, CacheKeys.Recommendations);
+        _cache.Set(cacheKey, result, CacheKeys.Recommendations);
 
         return Ok(result);
     }
 
-    private static IRavenQueryable<Recommendation> ApplySorting(
-        IRavenQueryable<Recommendation> query,
+    private static IOrderedQueryable<Recommendation> ApplySorting(
+        IQueryable<Recommendation> query,
         string? sortBy,
         bool sortDescending)
     {
         return sortBy switch
         {
-            nameof(Recommendation.Date) => sortDescending
-                ? query.OrderByDescending(x => x.Date)
-                : query.OrderBy(x => x.Date),
-
             nameof(Recommendation.BranchId) => sortDescending
                 ? query.OrderByDescending(x => x.BranchId)
                 : query.OrderBy(x => x.BranchId),
@@ -151,107 +142,81 @@ public class RecommendationsController : ControllerBase
     }
 
     [HttpGet("count")]
-    public async Task<ActionResult<int>> GetCount()
+    public async Task<ActionResult<int>> GetCount(CancellationToken cancellationToken)
     {
         var cacheKey = CacheKeys.Count(CacheKeys.Recommendations);
 
-        if (_raven.Cache.TryGetValue(cacheKey, out int cached))
+        if (_cache.TryGet(cacheKey, out int cached))
         {
             return Ok(cached);
         }
 
-        using var session = _raven.OpenSession();
+        var count = await _db.Recommendations.CountAsync(cancellationToken);
 
-        var count = await session.Query<Recommendation>().CountAsync();
-
-        CacheResult(cacheKey, count, CacheKeys.Recommendations);
+        _cache.Set(cacheKey, count, CacheKeys.Recommendations);
 
         return Ok(count);
     }
 
     [HttpGet("{id}")]
-    public async Task<ActionResult<Recommendation>> GetById(string id)
+    public async Task<ActionResult<Recommendation>> GetById(string id, CancellationToken cancellationToken)
     {
         var cacheKey = CacheKeys.ById(CacheKeys.Recommendations, id);
 
-        if (_raven.Cache.TryGetValue(cacheKey, out Recommendation? cached))
+        if (_cache.TryGet(cacheKey, out Recommendation? cached))
         {
             return cached is null ? NotFound() : Ok(cached);
         }
 
-        using var session = _raven.OpenSession();
+        var recommendation = await _db.Recommendations
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
-        var recommendation = await session.LoadAsync<Recommendation>(id);
-
-        CacheResult(cacheKey, recommendation, CacheKeys.Recommendations);
+        _cache.Set(cacheKey, recommendation, CacheKeys.Recommendations);
 
         return recommendation is null ? NotFound() : Ok(recommendation);
     }
 
     [HttpPost]
-    public async Task<ActionResult<Recommendation>> Create(Recommendation recommendation)
+    public async Task<ActionResult<Recommendation>> Create(Recommendation recommendation, CancellationToken cancellationToken)
     {
-        using var session = _raven.OpenSession();
+        var validationError = await ValidateAsync(recommendation, cancellationToken);
 
-        var product = await session.LoadAsync<Product>(recommendation.ProductId);
-
-        if (product is null)
+        if (validationError is not null)
         {
-            return BadRequest($"Product '{recommendation.ProductId}' does not exist.");
-        }
-
-        if (string.IsNullOrWhiteSpace(recommendation.BranchId))
-        {
-            recommendation.BranchId = Branch.DefaultId;
-        }
-
-        if (await session.LoadAsync<Branch>(recommendation.BranchId) is null)
-        {
-            return BadRequest($"Branch '{recommendation.BranchId}' does not exist.");
+            return BadRequest(validationError);
         }
 
         recommendation.Id = Guid.NewGuid().ToString();
 
-        await session.StoreAsync(recommendation, recommendation.Id);
-        await session.SaveChangesAsync();
+        _db.Recommendations.Add(recommendation);
+        await _db.SaveChangesAsync(cancellationToken);
 
-        _raven.InvalidateCache(CacheKeys.Recommendations);
+        _cache.Invalidate(CacheKeys.Recommendations);
 
         return CreatedAtAction(nameof(GetById), new { id = recommendation.Id }, recommendation);
     }
 
     [HttpPut("{id}")]
-    public async Task<IActionResult> Update(string id, Recommendation recommendation)
+    public async Task<IActionResult> Update(string id, Recommendation recommendation, CancellationToken cancellationToken)
     {
         if (id != recommendation.Id)
         {
             return BadRequest("Route ID and body ID must match.");
         }
 
-        using var session = _raven.OpenSession();
-
-        var existing = await session.LoadAsync<Recommendation>(id);
+        var existing = await _db.Recommendations.FindAsync([id], cancellationToken);
 
         if (existing is null)
         {
             return NotFound();
         }
 
-        var product = await session.LoadAsync<Product>(recommendation.ProductId);
+        var validationError = await ValidateAsync(recommendation, cancellationToken);
 
-        if (product is null)
+        if (validationError is not null)
         {
-            return BadRequest($"Product '{recommendation.ProductId}' does not exist.");
-        }
-
-        if (string.IsNullOrWhiteSpace(recommendation.BranchId))
-        {
-            recommendation.BranchId = Branch.DefaultId;
-        }
-
-        if (await session.LoadAsync<Branch>(recommendation.BranchId) is null)
-        {
-            return BadRequest($"Branch '{recommendation.BranchId}' does not exist.");
+            return BadRequest(validationError);
         }
 
         existing.Date = recommendation.Date;
@@ -260,59 +225,61 @@ public class RecommendationsController : ControllerBase
         existing.Quantity = recommendation.Quantity;
         existing.Reason = recommendation.Reason;
 
-        await session.SaveChangesAsync();
+        await _db.SaveChangesAsync(cancellationToken);
 
-        _raven.InvalidateCache(CacheKeys.Recommendations);
+        _cache.Invalidate(CacheKeys.Recommendations);
 
         return NoContent();
     }
 
     [HttpDelete("{id}")]
-    public async Task<IActionResult> Delete(string id)
+    public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
     {
-        using var session = _raven.OpenSession();
-
-        var existing = await session.LoadAsync<Recommendation>(id);
+        var existing = await _db.Recommendations.FindAsync([id], cancellationToken);
 
         if (existing is null)
         {
             return NotFound();
         }
 
-        session.Delete(existing);
-        await session.SaveChangesAsync();
+        _db.Recommendations.Remove(existing);
+        await _db.SaveChangesAsync(cancellationToken);
 
-        _raven.InvalidateCache(CacheKeys.Recommendations);
+        _cache.Invalidate(CacheKeys.Recommendations);
 
         return NoContent();
     }
 
-    private void CacheResult<T>(string key, T value, string entity)
+    private async Task<string?> ValidateAsync(Recommendation recommendation, CancellationToken cancellationToken)
     {
-        _raven.Cache.Set(key, value, TimeSpan.FromMinutes(5));
+        if (!await _db.Products.AnyAsync(x => x.Id == recommendation.ProductId, cancellationToken))
+        {
+            return $"Product '{recommendation.ProductId}' does not exist.";
+        }
 
-        var indexKey = CacheKeys.IndexKey(entity);
+        if (string.IsNullOrWhiteSpace(recommendation.BranchId))
+        {
+            recommendation.BranchId = Branch.DefaultId;
+        }
 
-        var keys = _raven.Cache.TryGetValue(indexKey, out List<string>? existingKeys)
-            ? existingKeys ?? []
-            : [];
+        if (!await _db.Branches.AnyAsync(x => x.Id == recommendation.BranchId, cancellationToken))
+        {
+            return $"Branch '{recommendation.BranchId}' does not exist.";
+        }
 
-        keys.Add(key);
-
-        _raven.Cache.Set(indexKey, keys, TimeSpan.FromMinutes(5));
+        return null;
     }
 
     [HttpGet("analysis/status")]
-    public async Task<ActionResult<RecommendationAnalysisStatus>> GetAnalysisStatus()
+    public async Task<ActionResult<RecommendationAnalysisStatus>> GetAnalysisStatus(
+        CancellationToken cancellationToken)
     {
-        using var session = _raven.OpenSession();
-
-        var lastRecommendation = await session.Query<Recommendation>()
+        var lastRecommendation = await _db.Recommendations
+            .AsNoTracking()
             .OrderByDescending(x => x.Date)
-            .FirstOrDefaultAsync();
+            .FirstOrDefaultAsync(cancellationToken);
 
-        var count = await session.Query<Recommendation>()
-            .CountAsync();
+        var count = await _db.Recommendations.CountAsync(cancellationToken);
 
         return Ok(new RecommendationAnalysisStatus
         {
@@ -328,31 +295,39 @@ public class RecommendationsController : ControllerBase
     }
 
     /// <summary>
-    /// Сводка рекомендаций в разрезе филиалов.
+    /// Сводка рекомендаций в разрезе филиалов. Агрегация выполняется в PostgreSQL.
     /// </summary>
     [HttpGet("analysis/branches")]
     public async Task<ActionResult<IReadOnlyList<BranchRecommendationSummary>>> GetBranchSummary(
         CancellationToken cancellationToken)
     {
-        using var session = _raven.OpenSession();
-
-        var recommendations = await session.Query<Recommendation>()
-            .ToListAsync(cancellationToken);
-
-        var branches = (await session.Query<Branch>().ToListAsync(cancellationToken))
-            .ToDictionary(x => x.Id);
-
-        var summary = recommendations
-            .GroupBy(x => string.IsNullOrWhiteSpace(x.BranchId) ? Branch.DefaultId : x.BranchId)
-            .Select(g => new BranchRecommendationSummary
+        var groups = await _db.Recommendations
+            .AsNoTracking()
+            .GroupBy(x => x.BranchId)
+            .Select(g => new
             {
                 BranchId = g.Key,
-                BranchName = branches.TryGetValue(g.Key, out var branch) ? branch.Name : g.Key,
                 Positions = g.Count(),
                 TotalQuantity = g.Sum(x => x.Quantity),
                 CalculatedQuantity = g.Sum(x => x.CalculatedQuantity),
                 MinAppliedPositions = g.Count(x =>
                     x.MinPurchaseQuantity > 0 && x.CalculatedQuantity < x.MinPurchaseQuantity)
+            })
+            .ToListAsync(cancellationToken);
+
+        var branches = await _db.Branches
+            .AsNoTracking()
+            .ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
+
+        var summary = groups
+            .Select(g => new BranchRecommendationSummary
+            {
+                BranchId = g.BranchId,
+                BranchName = branches.TryGetValue(g.BranchId, out var name) ? name : g.BranchId,
+                Positions = g.Positions,
+                TotalQuantity = g.TotalQuantity,
+                CalculatedQuantity = g.CalculatedQuantity,
+                MinAppliedPositions = g.MinAppliedPositions
             })
             .OrderBy(x => x.BranchName)
             .ToList();
@@ -362,8 +337,8 @@ public class RecommendationsController : ControllerBase
 
     [HttpPost("analysis")]
     public async Task<IActionResult> Analyze(
-    [FromBody] RecommendationAnalysisRequest request,
-    CancellationToken cancellationToken)
+        [FromBody] RecommendationAnalysisRequest request,
+        CancellationToken cancellationToken)
     {
         if (request.PurchasePeriod == PurchasePeriods.Custom
             && request.PurchaseTo.HasValue
@@ -380,10 +355,8 @@ public class RecommendationsController : ControllerBase
 
         var settings = await _settingsStore.LoadAsync(cancellationToken);
 
-        using var session = _raven.OpenSession();
-
         var prompt = await _recommendationPreparationService
-            .BuildPromptAsync(session, request, settings.Analysis, cancellationToken);
+            .BuildPromptAsync(request, settings.Analysis, cancellationToken);
 
         var progress = new Progress<int>();
 
@@ -391,12 +364,11 @@ public class RecommendationsController : ControllerBase
             .AnalyzeAsync(prompt, progress, cancellationToken);
 
         await _recommendationPreparationService.SaveRecommendationsAsync(
-            session,
             prompt,
             result,
             cancellationToken);
 
-        _raven.InvalidateCache(CacheKeys.Recommendations);
+        _cache.Invalidate(CacheKeys.Recommendations);
 
         return Ok(new
         {

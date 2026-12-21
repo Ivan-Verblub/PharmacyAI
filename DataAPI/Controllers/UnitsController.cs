@@ -2,8 +2,7 @@ using DataAPI.Common;
 using DataAPI.Infrastructure;
 using DataAPI.Models;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Caching.Memory;
-using Raven.Client.Documents;
+using Microsoft.EntityFrameworkCore;
 
 namespace DataAPI.Controllers;
 
@@ -11,30 +10,32 @@ namespace DataAPI.Controllers;
 [Route("api/[controller]")]
 public class UnitsController : ControllerBase
 {
-    private readonly IRavenDbService _raven;
+    private readonly PharmacyDbContext _db;
+    private readonly IDataCache _cache;
 
-    public UnitsController(IRavenDbService raven)
+    public UnitsController(PharmacyDbContext db, IDataCache cache)
     {
-        _raven = raven;
+        _db = db;
+        _cache = cache;
     }
 
     [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<Unit>>> GetAll()
+    public async Task<ActionResult<IReadOnlyList<Unit>>> GetAll(CancellationToken cancellationToken)
     {
         var cacheKey = CacheKeys.All(CacheKeys.Units);
 
-        if (_raven.Cache.TryGetValue(cacheKey, out IReadOnlyList<Unit>? cached))
+        if (_cache.TryGet(cacheKey, out IReadOnlyList<Unit>? cached))
         {
             return Ok(cached);
         }
 
-        using var session = _raven.OpenSession();
-
-        var items = await session.Query<Unit>()
+        var items = await _db.Units
+            .AsNoTracking()
             .OrderBy(x => x.Name)
-            .ToListAsync();
+            .ThenBy(x => x.Id)
+            .ToListAsync(cancellationToken);
 
-        CacheResult(cacheKey, items);
+        _cache.Set<IReadOnlyList<Unit>>(cacheKey, items, CacheKeys.Units);
 
         return Ok(items);
     }
@@ -45,54 +46,64 @@ public class UnitsController : ControllerBase
         [FromQuery] int pageSize = 20,
         [FromQuery] string? search = null,
         [FromQuery] string? sortBy = null,
-        [FromQuery] bool sortDescending = false)
+        [FromQuery] bool sortDescending = false,
+        CancellationToken cancellationToken = default)
     {
-        if (page < 1) page = 1;
-        if (pageSize < 1) pageSize = 20;
-        if (pageSize > 200) pageSize = 200;
+        (page, pageSize) = QueryHelpers.NormalizePaging(page, pageSize);
 
-        using var session = _raven.OpenSession();
-
-        var items = await session.Query<Unit>().ToListAsync();
+        var query = _db.Units.AsNoTracking();
 
         if (!string.IsNullOrWhiteSpace(search))
         {
-            items = items
-                .Where(x => x.Name.Contains(search, StringComparison.OrdinalIgnoreCase)
-                         || x.ShortName.Contains(search, StringComparison.OrdinalIgnoreCase))
-                .ToList();
+            var pattern = QueryHelpers.ContainsPattern(search);
+            query = query.Where(x => EF.Functions.ILike(x.Name, pattern)
+                                  || EF.Functions.ILike(x.ShortName, pattern));
         }
 
-        Func<Unit, object> key = sortBy switch
+        IOrderedQueryable<Unit> ordered = sortBy switch
         {
-            nameof(Unit.Code) => x => x.Code,
-            nameof(Unit.ShortName) => x => x.ShortName,
-            _ => x => x.Name
+            nameof(Unit.Code) => sortDescending
+                ? query.OrderByDescending(x => x.Code)
+                : query.OrderBy(x => x.Code),
+
+            nameof(Unit.ShortName) => sortDescending
+                ? query.OrderByDescending(x => x.ShortName)
+                : query.OrderBy(x => x.ShortName),
+
+            _ => sortDescending
+                ? query.OrderByDescending(x => x.Name)
+                : query.OrderBy(x => x.Name)
         };
 
-        items = (sortDescending ? items.OrderByDescending(key) : items.OrderBy(key)).ToList();
+        var totalCount = await query.CountAsync(cancellationToken);
+
+        var items = await ordered
+            .ThenBy(x => x.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(cancellationToken);
 
         return Ok(new PagedResult<Unit>
         {
-            Items = items.Skip((page - 1) * pageSize).Take(pageSize).ToList(),
-            TotalCount = items.Count,
+            Items = items,
+            TotalCount = totalCount,
             Page = page,
             PageSize = pageSize
         });
     }
 
     [HttpGet("{id}")]
-    public async Task<ActionResult<Unit>> GetById(string id)
+    public async Task<ActionResult<Unit>> GetById(string id, CancellationToken cancellationToken)
     {
-        using var session = _raven.OpenSession();
-
-        var unit = await session.LoadAsync<Unit>(id);
+        var unit = await _db.Units
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
         return unit is null ? NotFound() : Ok(unit);
     }
 
     [HttpPost]
-    public async Task<ActionResult<Unit>> Create(Unit unit)
+    public async Task<ActionResult<Unit>> Create(Unit unit, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(unit.Name))
         {
@@ -101,18 +112,16 @@ public class UnitsController : ControllerBase
 
         unit.Id = Guid.NewGuid().ToString();
 
-        using var session = _raven.OpenSession();
+        _db.Units.Add(unit);
+        await _db.SaveChangesAsync(cancellationToken);
 
-        await session.StoreAsync(unit, unit.Id);
-        await session.SaveChangesAsync();
-
-        _raven.InvalidateCache(CacheKeys.Units);
+        _cache.Invalidate(CacheKeys.Units);
 
         return Ok(unit);
     }
 
     [HttpPut("{id}")]
-    public async Task<IActionResult> Update(string id, Unit unit)
+    public async Task<IActionResult> Update(string id, Unit unit, CancellationToken cancellationToken)
     {
         if (id != unit.Id)
         {
@@ -124,9 +133,7 @@ public class UnitsController : ControllerBase
             return BadRequest("Наименование единицы измерения обязательно.");
         }
 
-        using var session = _raven.OpenSession();
-
-        var existing = await session.LoadAsync<Unit>(id);
+        var existing = await _db.Units.FindAsync([id], cancellationToken);
 
         if (existing is null)
         {
@@ -137,58 +144,41 @@ public class UnitsController : ControllerBase
         existing.Name = unit.Name;
         existing.ShortName = unit.ShortName;
 
-        await session.SaveChangesAsync();
+        await _db.SaveChangesAsync(cancellationToken);
 
-        _raven.InvalidateCache(CacheKeys.Units, CacheKeys.Products);
+        _cache.Invalidate(CacheKeys.Units, CacheKeys.Products);
 
         return NoContent();
     }
 
     [HttpDelete("{id}")]
-    public async Task<IActionResult> Delete(string id)
+    public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
     {
         if (id == Unit.DefaultId)
         {
             return Conflict("Базовую единицу «шт.» нельзя удалить.");
         }
 
-        using var session = _raven.OpenSession();
-
-        var existing = await session.LoadAsync<Unit>(id);
+        var existing = await _db.Units.FindAsync([id], cancellationToken);
 
         if (existing is null)
         {
             return NotFound();
         }
 
-        var used = await session.Query<Product>()
-            .AnyAsync(x => x.UnitId == id || x.PurchaseUnitId == id);
+        var used = await _db.Products
+            .AnyAsync(x => x.UnitId == id || x.PurchaseUnitId == id, cancellationToken);
 
         if (used)
         {
             return Conflict("Единица измерения используется в товарах.");
         }
 
-        session.Delete(existing);
-        await session.SaveChangesAsync();
+        _db.Units.Remove(existing);
+        await _db.SaveChangesAsync(cancellationToken);
 
-        _raven.InvalidateCache(CacheKeys.Units);
+        _cache.Invalidate(CacheKeys.Units);
 
         return NoContent();
-    }
-
-    private void CacheResult<T>(string key, T value)
-    {
-        _raven.Cache.Set(key, value, TimeSpan.FromMinutes(5));
-
-        var indexKey = CacheKeys.IndexKey(CacheKeys.Units);
-
-        var keys = _raven.Cache.TryGetValue(indexKey, out List<string>? existingKeys)
-            ? existingKeys ?? []
-            : [];
-
-        keys.Add(key);
-
-        _raven.Cache.Set(indexKey, keys, TimeSpan.FromMinutes(5));
     }
 }

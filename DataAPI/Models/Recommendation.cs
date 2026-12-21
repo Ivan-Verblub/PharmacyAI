@@ -1,6 +1,6 @@
 namespace DataAPI.Models
 {
-    public class Recommendation
+    public class Recommendation : IEntity
     {
         public string Id { get; set; } = string.Empty;
         public DateTime Date { get; set; }

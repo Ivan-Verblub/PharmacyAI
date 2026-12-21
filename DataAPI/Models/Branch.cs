@@ -3,7 +3,7 @@ namespace DataAPI.Models
     /// <summary>
     /// Филиал (аптека, склад). Движения, остатки и рекомендации привязываются к филиалу.
     /// </summary>
-    public class Branch
+    public class Branch : IEntity
     {
         public const string DefaultId = "branch-main";
 
