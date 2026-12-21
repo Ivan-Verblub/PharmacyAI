@@ -395,6 +395,7 @@
                 Name = nameof(Recommendation.Reason),
                 Header = "Причина",
                 Width = 3,
+                WrapMode = CellWrapMode.Clamp, MaxLines = 5, PreserveNewLines = true,
                 ValueSelector = recommendation => recommendation.Reason,
                 CellTemplate = recommendation => @<span title="@recommendation.Reason">@recommendation.Reason</span>
             }

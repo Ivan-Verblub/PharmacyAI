@@ -9,6 +9,8 @@
            value="@DisplayText"
            @oninput="OnSearchChanged"
            @onfocus="OpenDropdown"
+           @onblur="CloseDropdown"
+           @onkeydown="OnKeyDown"
            autocomplete="off" />
 
     @if (isOpen && filteredProducts.Count > 0)
@@ -90,5 +92,16 @@
         await ValueChanged.InvokeAsync(Value);
 
         isOpen = false;
+    }
+
+    private void CloseDropdown()
+    {
+        isOpen = false;
+        searchText = string.Empty;
+    }
+
+    private void OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") CloseDropdown();
     }
 }

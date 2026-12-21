@@ -39,7 +39,8 @@
 
             @foreach (var column in Columns)
             {
-                <div class="@GetColumnClass(column) entity-cell">
+                <div class="@GetColumnClass(column) entity-cell"
+                     style="@GetCellStyle(column)">
                     @column.CellTemplate(item)
                 </div>
             }
@@ -80,9 +81,18 @@
     private string GetColumnClass(EntityColumn<TItem> column)
     {
         var width = Math.Clamp(column.Width, 1, 12);
-
-        return $"col-12 col-md-{width}";
+        var mode = column.WrapMode switch
+        {
+            CellWrapMode.Wrap => "entity-cell-wrap",
+            CellWrapMode.Clamp => "entity-cell-clamp",
+            _ => ""
+        };
+        var nl = column.PreserveNewLines ? "entity-cell-pre" : "";
+        return $"col-12 col-md-{width} {column.CssClass} {mode} {nl}";
     }
+
+    private string GetCellStyle(EntityColumn<TItem> c) =>
+        c.WrapMode == CellWrapMode.Clamp ? $"-webkit-line-clamp:{c.MaxLines}" : "";
 
     private async Task SelectRow(
         int index,

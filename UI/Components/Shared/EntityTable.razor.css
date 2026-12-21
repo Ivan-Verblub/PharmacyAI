@@ -34,3 +34,21 @@
     color: var(--brand-ink, #19171A);
     box-shadow: inset 3px 0 0 var(--brand, #326EB6);
 }
+
+.entity-cell-wrap {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+}
+
+.entity-cell-pre {
+    white-space: pre-line;
+}
+
+.entity-cell-clamp {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
