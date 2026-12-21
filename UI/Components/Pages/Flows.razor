@@ -1,4 +1,4 @@
-﻿@page "/flows"
+@page "/flows"
 @rendermode InteractiveServer
 @using UI.Models
 @using UI.Components.Shared
@@ -24,10 +24,12 @@
         </div>
     </div>
 
+<AuthorizeView Roles="Administrator,Manager">
     <Button Color="ButtonColor.Primary"
             @onclick="OpenCreateAsync">
         Добавить
     </Button>
+</AuthorizeView>
 </div>
 
 @if (errorMessage is not null)

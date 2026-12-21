@@ -1,4 +1,4 @@
-﻿using System.Net.Http.Json;
+using System.Net.Http.Json;
 using UI.Models;
 
 namespace UI.Services;
@@ -109,6 +109,18 @@ public class ApiClient
         if (response.IsSuccessStatusCode)
         {
             return;
+        }
+
+        if (response.StatusCode == System.Net.HttpStatusCode.Forbidden)
+        {
+            throw new HttpRequestException(
+                "Недостаточно прав для выполнения операции.", null, response.StatusCode);
+        }
+
+        if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            throw new HttpRequestException(
+                "Сеанс завершён. Войдите снова.", null, response.StatusCode);
         }
 
         var message = await response.Content.ReadAsStringAsync();

@@ -1,7 +1,14 @@
-﻿<Router AppAssembly="typeof(Program).Assembly">
+<Router AppAssembly="typeof(Program).Assembly">
     <Found Context="routeData">
-        <RouteView RouteData="routeData"
-                   DefaultLayout="typeof(Layout.MainLayout)" />
+        <AuthorizeRouteView RouteData="routeData"
+                            DefaultLayout="typeof(Layout.MainLayout)">
+            <NotAuthorized>
+                <RedirectToLogin />
+            </NotAuthorized>
+            <Authorizing>
+                <div class="p-4 text-muted">Проверка доступа...</div>
+            </Authorizing>
+        </AuthorizeRouteView>
 
         <FocusOnNavigate RouteData="routeData"
                          Selector="h1" />

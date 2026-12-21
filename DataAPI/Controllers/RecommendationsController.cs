@@ -1,13 +1,16 @@
 using DataAPI.Common;
 using DataAPI.Infrastructure;
+using DataAPI.Infrastructure.Audit;
 using DataAPI.Models;
 using DataAPI.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace DataAPI.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/[controller]")]
 public class RecommendationsController : ControllerBase
 {
@@ -15,14 +18,14 @@ public class RecommendationsController : ControllerBase
     private readonly IDataCache _cache;
     private readonly RecommendationPreparationService _recommendationPreparationService;
     private readonly RecommendationAnalysisService _recommendationAnalysisService;
-    private readonly IntegrationSettingsStore _settingsStore;
+    private readonly OrganizationSettingsStore _settingsStore;
 
     public RecommendationsController(
         PharmacyDbContext db,
         IDataCache cache,
         RecommendationPreparationService recommendationPreparationService,
         RecommendationAnalysisService recommendationAnalysisService,
-        IntegrationSettingsStore settingsStore)
+        OrganizationSettingsStore settingsStore)
     {
         _db = db;
         _cache = cache;
@@ -178,6 +181,7 @@ public class RecommendationsController : ControllerBase
     }
 
     [HttpPost]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<ActionResult<Recommendation>> Create(Recommendation recommendation, CancellationToken cancellationToken)
     {
         var validationError = await ValidateAsync(recommendation, cancellationToken);
@@ -198,6 +202,7 @@ public class RecommendationsController : ControllerBase
     }
 
     [HttpPut("{id}")]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<IActionResult> Update(string id, Recommendation recommendation, CancellationToken cancellationToken)
     {
         if (id != recommendation.Id)
@@ -205,7 +210,7 @@ public class RecommendationsController : ControllerBase
             return BadRequest("Route ID and body ID must match.");
         }
 
-        var existing = await _db.Recommendations.FindAsync([id], cancellationToken);
+        var existing = await _db.Recommendations.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
         if (existing is null)
         {
@@ -233,9 +238,10 @@ public class RecommendationsController : ControllerBase
     }
 
     [HttpDelete("{id}")]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
     {
-        var existing = await _db.Recommendations.FindAsync([id], cancellationToken);
+        var existing = await _db.Recommendations.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
         if (existing is null)
         {
@@ -336,6 +342,7 @@ public class RecommendationsController : ControllerBase
     }
 
     [HttpPost("analysis")]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<IActionResult> Analyze(
         [FromBody] RecommendationAnalysisRequest request,
         CancellationToken cancellationToken)
@@ -369,6 +376,18 @@ public class RecommendationsController : ControllerBase
             cancellationToken);
 
         _cache.Invalidate(CacheKeys.Recommendations);
+
+        var note = HttpContext.Audit();
+        note.Message = $"Расчёт рекомендаций на {prompt.TargetDate:dd.MM.yyyy}: {result.Count} позиций, " +
+                       $"закупка {prompt.PurchaseFrom:dd.MM.yyyy}–{prompt.PurchaseTo:dd.MM.yyyy}";
+
+        if (_recommendationAnalysisService.FailedBatches > 0)
+        {
+            note.Level = Models.AuditLevel.Warning;
+            note.Message += $". ИИ-модель не обработала пакетов: {_recommendationAnalysisService.FailedBatches}, " +
+                            "для них сохранены расчётные значения";
+            note.Details = _recommendationAnalysisService.LastError;
+        }
 
         return Ok(new
         {

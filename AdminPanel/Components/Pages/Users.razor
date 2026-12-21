@@ -1,0 +1,335 @@
+@page "/users"
+@inject AdminApi Api
+
+<PageTitle>Пользователи — Админ-панель</PageTitle>
+
+<h1>Пользователи</h1>
+
+<div class="toolbar">
+    <div class="d-flex gap-2 flex-wrap">
+        <select class="form-select w-auto" @bind="filterOrganizationId" @bind:after="LoadUsersAsync">
+            <option value="">Все организации</option>
+            @foreach (var o in organizations)
+            {
+                <option value="@o.Id">@o.Name</option>
+            }
+        </select>
+
+        <input class="form-control w-auto"
+               placeholder="Поиск по логину или почте"
+               @bind="search"
+               @bind:after="LoadUsersAsync" />
+    </div>
+
+    <button class="btn btn-primary" disabled="@(organizations.Count == 0)" @onclick="OpenCreate">Добавить</button>
+</div>
+
+@if (errorMessage is not null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+@if (infoMessage is not null)
+{
+    <div class="alert alert-success">@infoMessage</div>
+}
+
+<div class="card">
+    <div class="table-responsive">
+        <table class="table table-hover table-brand table-admin mb-0">
+            <thead>
+                <tr>
+                    <th>Логин</th>
+                    <th>Почта</th>
+                    <th>Роль</th>
+                    <th>Организация</th>
+                    <th>Активен</th>
+                    <th>Последний вход</th>
+                    <th>Последняя активность</th>
+                    <th class="col-actions"></th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (users.Count == 0)
+                {
+                    <tr>
+                        <td colspan="8" class="text-center text-muted py-4">@(loading ? "Загрузка..." : "Пользователи не найдены")</td>
+                    </tr>
+                }
+
+                @foreach (var u in users)
+                {
+                    <tr class="@(u.IsActive ? null : "text-muted")">
+                        <td class="fw-medium">
+                            <span class="@(u.IsOnline ? "online-dot" : "offline-dot")" title="@(u.IsOnline ? "В сети" : "Не в сети")"></span>@u.Login
+                        </td>
+                        <td>@u.Email</td>
+                        <td>@Names.Role(u.Role)</td>
+                        <td>@u.OrganizationName</td>
+                        <td>
+                            @if (u.IsActive)
+                            {
+                                <span class="badge bg-success">Да</span>
+                            }
+                            else
+                            {
+                                <span class="badge bg-secondary">Нет</span>
+                            }
+                        </td>
+                        <td><LocalTime Value="u.LastLoginAt" /></td>
+                        <td><LocalTime Value="u.LastActivityAt" /></td>
+                        <td class="col-actions">
+                            <button class="btn btn-sm btn-outline-primary me-1" @onclick="() => OpenEdit(u)">Изменить</button>
+                            <button class="btn btn-sm btn-outline-secondary me-1" @onclick="() => RevokeSessionsAsync(u)">Завершить сеансы</button>
+                            <button class="btn btn-sm btn-outline-danger" @onclick="() => AskDelete(u)">Удалить</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<Modal @bind-Visible="editVisible" Title="@(editId is null ? "Новый пользователь" : $"Пользователь {editLogin}")">
+    <Body>
+        @if (editError is not null)
+        {
+            <div class="alert alert-danger small">@editError</div>
+        }
+
+        <div class="mb-3">
+            <label class="form-label">Организация</label>
+            <select class="form-select" @bind="form.OrganizationId">
+                @foreach (var o in organizations)
+                {
+                    <option value="@o.Id">@o.Name@(o.IsActive ? string.Empty : " (неактивна)")</option>
+                }
+            </select>
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Логин</label>
+            <input class="form-control" @bind="form.Login" maxlength="100" autocomplete="off" />
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Почта</label>
+            <input class="form-control" type="email" @bind="form.Email" maxlength="256" autocomplete="off" />
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Роль</label>
+            <select class="form-select" @bind="form.Role">
+                @foreach (var role in Names.Roles)
+                {
+                    <option value="@role">@Names.Role(role)</option>
+                }
+            </select>
+            <div class="form-text">@Names.RoleDescription(form.Role)</div>
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">@(editId is null ? "Пароль" : "Новый пароль")</label>
+            <input class="form-control" type="password" @bind="form.Password" autocomplete="new-password" />
+            <div class="form-text">
+                @(editId is null ? "Не менее 8 символов." : "Оставьте пустым, чтобы не менять. При смене пароля сеансы пользователя завершаются.")
+            </div>
+        </div>
+
+        <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" id="userActive" @bind="form.IsActive" />
+            <label class="form-check-label" for="userActive">Активен</label>
+        </div>
+    </Body>
+    <Footer>
+        <button class="btn btn-secondary" disabled="@saving" @onclick="() => editVisible = false">Отмена</button>
+        <button class="btn btn-primary" disabled="@saving" @onclick="SaveAsync">Сохранить</button>
+    </Footer>
+</Modal>
+
+<ConfirmDialog @bind-Visible="deleteVisible"
+               Title="Удаление пользователя"
+               Message="@($"Удалить пользователя {toDelete?.Login}?")"
+               Warning="Сеансы пользователя будут завершены. Записи журнала сохранятся. Чтобы временно закрыть доступ, снимите признак «Активен»."
+               OnConfirm="DeleteAsync" />
+
+@code {
+    [SupplyParameterFromQuery]
+    public Guid? OrganizationId { get; set; }
+
+    private List<OrganizationDto> organizations = [];
+    private List<UserDto> users = [];
+    private Guid? filterOrganizationId;
+    private string? search;
+    private bool loading;
+    private string? errorMessage;
+    private string? infoMessage;
+
+    private bool editVisible;
+    private Guid? editId;
+    private string? editLogin;
+    private UserRequest form = new();
+    private string? editError;
+    private bool saving;
+
+    private bool deleteVisible;
+    private UserDto? toDelete;
+
+    protected override async Task OnInitializedAsync()
+    {
+        filterOrganizationId = OrganizationId;
+
+        try
+        {
+            organizations = await Api.GetOrganizationsAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+
+        await LoadUsersAsync();
+    }
+
+    private async Task LoadUsersAsync()
+    {
+        loading = true;
+        errorMessage = null;
+
+        try
+        {
+            users = await Api.GetUsersAsync(filterOrganizationId, search);
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void OpenCreate()
+    {
+        editId = null;
+        editLogin = null;
+        editError = null;
+        form = new UserRequest
+        {
+            OrganizationId = filterOrganizationId ?? organizations.FirstOrDefault(o => o.IsActive)?.Id ?? organizations[0].Id,
+            Role = "Viewer",
+            IsActive = true
+        };
+        editVisible = true;
+    }
+
+    private void OpenEdit(UserDto u)
+    {
+        editId = u.Id;
+        editLogin = u.Login;
+        editError = null;
+        form = new UserRequest
+        {
+            OrganizationId = u.OrganizationId,
+            Login = u.Login,
+            Email = u.Email,
+            Role = u.Role,
+            IsActive = u.IsActive,
+            Password = null
+        };
+        editVisible = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        editError = null;
+
+        if (string.IsNullOrWhiteSpace(form.Login))
+        {
+            editError = "Укажите логин.";
+            return;
+        }
+
+        if (editId is null && string.IsNullOrEmpty(form.Password))
+        {
+            editError = "Укажите пароль.";
+            return;
+        }
+
+        if (string.IsNullOrEmpty(form.Password))
+        {
+            form.Password = null;
+        }
+
+        saving = true;
+
+        try
+        {
+            if (editId is null)
+            {
+                await Api.CreateUserAsync(form);
+                infoMessage = $"Пользователь {form.Login} создан.";
+            }
+            else
+            {
+                await Api.UpdateUserAsync(editId.Value, form);
+                infoMessage = $"Пользователь {form.Login} сохранён.";
+            }
+
+            editVisible = false;
+            await LoadUsersAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            editError = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task RevokeSessionsAsync(UserDto u)
+    {
+        errorMessage = null;
+
+        try
+        {
+            await Api.RevokeUserSessionsAsync(u.Id);
+            infoMessage = $"Сеансы пользователя {u.Login} завершены.";
+            await LoadUsersAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+
+    private void AskDelete(UserDto u)
+    {
+        toDelete = u;
+        deleteVisible = true;
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (toDelete is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await Api.DeleteUserAsync(toDelete.Id);
+            infoMessage = $"Пользователь {toDelete.Login} удалён.";
+            deleteVisible = false;
+            await LoadUsersAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            deleteVisible = false;
+            errorMessage = ex.Message;
+        }
+    }
+}

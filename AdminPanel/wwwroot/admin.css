@@ -1,0 +1,74 @@
+/* ---------- Админ-панель ---------- */
+
+.stat-card .stat-value {
+    font-size: 1.9rem;
+    font-weight: 500;
+    line-height: 1.1;
+    color: var(--brand-dark);
+}
+
+.stat-card .stat-label {
+    font-size: 0.85rem;
+    color: var(--bs-secondary-color);
+}
+
+.stat-card .stat-sub {
+    font-size: 0.8rem;
+    color: var(--bs-secondary-color);
+}
+
+.online-dot {
+    display: inline-block;
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+    background: #2e9d5b;
+    margin-right: 0.35rem;
+}
+
+.offline-dot {
+    display: inline-block;
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+    background: var(--brand-line);
+    margin-right: 0.35rem;
+}
+
+.table-admin td, .table-admin th {
+    vertical-align: middle;
+}
+
+.table-admin .col-actions {
+    width: 1%;
+    white-space: nowrap;
+    text-align: right;
+}
+
+.audit-message {
+    max-width: 38rem;
+    white-space: normal;
+    word-break: break-word;
+}
+
+.audit-details {
+    font-family: var(--bs-font-monospace);
+    font-size: 0.78rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+    background: #fff;
+    border: 1px solid var(--brand-line);
+    border-radius: 0.375rem;
+    padding: 0.5rem 0.75rem;
+}
+
+.user-agent {
+    max-width: 16rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.contact-row .form-select {
+    max-width: 14rem;
+}

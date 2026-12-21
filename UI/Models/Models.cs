@@ -1,4 +1,4 @@
-﻿namespace UI.Models;
+namespace UI.Models;
 
 public class Product
 {
@@ -128,22 +128,12 @@ public class AnalysisSettings
 
 public class IntegrationSettings
 {
-    public AiSettings Ai { get; set; } = new();
     public AnalysisSettings Analysis { get; set; } = new();
     public ImportSettings Product { get; set; } = new();
     public ImportSettings Flow { get; set; } = new();
     public ImportSettings Stock { get; set; } = new();
     public ImportSettings Branch { get; set; } = new();
     public ImportSettings Unit { get; set; } = new();
-}
-
-public class AiSettings
-{
-    public string Provider { get; set; } = "OpenAI";
-    public string ApiKey { get; set; } = string.Empty;
-    public string Model { get; set; } = "gpt-4o-mini";
-    public string BaseUrl { get; set; } = "https://api.openai.com/v1/";
-    public int TimeoutSeconds { get; set; } = 60;
 }
 
 public class ImportSettings

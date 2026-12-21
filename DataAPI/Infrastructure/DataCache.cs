@@ -78,3 +78,28 @@ public sealed class DataCache : IDataCache, IDisposable
     /// </summary>
     private sealed record CacheEntry(object? Value);
 }
+
+/// <summary>
+/// Кэш в пределах организации текущего пользователя: ключи и группы инвалидации
+/// получают префикс организации, поэтому данные разных организаций не пересекаются.
+/// </summary>
+public sealed class TenantDataCache : IDataCache
+{
+    private readonly DataCache _inner;
+    private readonly ITenantContext _tenant;
+
+    public TenantDataCache(DataCache inner, ITenantContext tenant)
+    {
+        _inner = inner;
+        _tenant = tenant;
+    }
+
+    private string Prefix => $"{_tenant.RequireOrganizationId():N}:";
+
+    public bool TryGet<T>(string key, out T? value) => _inner.TryGet(Prefix + key, out value);
+
+    public void Set<T>(string key, T value, string entity) => _inner.Set(Prefix + key, value, Prefix + entity);
+
+    public void Invalidate(params string[] entities) =>
+        _inner.Invalidate(entities.Select(e => Prefix + e).ToArray());
+}

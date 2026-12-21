@@ -1,12 +1,14 @@
 using DataAPI.Common;
 using DataAPI.Infrastructure;
 using DataAPI.Models;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace DataAPI.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/[controller]")]
 public class BranchesController : ControllerBase
 {
@@ -107,6 +109,7 @@ public class BranchesController : ControllerBase
     }
 
     [HttpPost]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<ActionResult<Branch>> Create(Branch branch, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(branch.Name))
@@ -125,6 +128,7 @@ public class BranchesController : ControllerBase
     }
 
     [HttpPut("{id}")]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<IActionResult> Update(string id, Branch branch, CancellationToken cancellationToken)
     {
         if (id != branch.Id)
@@ -137,7 +141,7 @@ public class BranchesController : ControllerBase
             return BadRequest("Наименование филиала обязательно.");
         }
 
-        var existing = await _db.Branches.FindAsync([id], cancellationToken);
+        var existing = await _db.Branches.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
         if (existing is null)
         {
@@ -157,6 +161,7 @@ public class BranchesController : ControllerBase
     }
 
     [HttpDelete("{id}")]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
     {
         if (id == Branch.DefaultId)
@@ -164,7 +169,7 @@ public class BranchesController : ControllerBase
             return Conflict("Основной филиал нельзя удалить.");
         }
 
-        var existing = await _db.Branches.FindAsync([id], cancellationToken);
+        var existing = await _db.Branches.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
         if (existing is null)
         {

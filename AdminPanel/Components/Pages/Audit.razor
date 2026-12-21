@@ -1,0 +1,247 @@
+@page "/audit"
+@inject AdminApi Api
+@inject ClientTime ClientTime
+
+<PageTitle>Журнал — Админ-панель</PageTitle>
+
+<h1>Журнал действий</h1>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <div class="row g-2 align-items-end">
+            <div class="col-sm-6 col-lg-2">
+                <label class="form-label small">Класс события</label>
+                <select class="form-select" @bind="levelValue">
+                    <option value="">Все</option>
+                    @foreach (var level in Names.Levels)
+                    {
+                        <option value="@level">@Names.Level(level)</option>
+                    }
+                </select>
+                <div class="form-check mt-1">
+                    <input class="form-check-input" type="checkbox" id="andAbove" @bind="filter.LevelAndAbove" />
+                    <label class="form-check-label small" for="andAbove">и важнее</label>
+                </div>
+            </div>
+
+            <div class="col-sm-6 col-lg-2">
+                <label class="form-label small">Организация</label>
+                <select class="form-select" @bind="organizationValue">
+                    <option value="">Все</option>
+                    @foreach (var o in organizations)
+                    {
+                        <option value="@o.Id">@o.Name</option>
+                    }
+                </select>
+                <div class="form-text small">&nbsp;</div>
+            </div>
+
+            <div class="col-sm-6 col-lg-2">
+                <label class="form-label small">Пользователь</label>
+                <input class="form-control" @bind="filter.Login" placeholder="Логин" />
+                <div class="form-text small">&nbsp;</div>
+            </div>
+
+            <div class="col-sm-6 col-lg-2">
+                <label class="form-label small">Текст</label>
+                <input class="form-control" @bind="filter.Search" placeholder="Сообщение, объект, адрес" />
+                <div class="form-text small">&nbsp;</div>
+            </div>
+
+            <div class="col-sm-6 col-lg-2">
+                <label class="form-label small">С</label>
+                <input class="form-control" type="date" @bind="filter.From" />
+                <div class="form-text small">&nbsp;</div>
+            </div>
+
+            <div class="col-sm-6 col-lg-2">
+                <label class="form-label small">По</label>
+                <input class="form-control" type="date" @bind="filter.To" />
+                <div class="form-text small">&nbsp;</div>
+            </div>
+        </div>
+
+        <div class="d-flex gap-2 mt-2">
+            <button class="btn btn-primary" disabled="@loading" @onclick="ApplyAsync">Найти</button>
+            <button class="btn btn-secondary" disabled="@loading" @onclick="ResetAsync">Сбросить</button>
+        </div>
+    </div>
+</div>
+
+@if (errorMessage is not null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+<div class="card">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <span>Найдено: @result.TotalCount</span>
+
+        <select class="form-select form-select-sm w-auto" @bind="pageSize" @bind:after="ApplyAsync">
+            <option value="25">25</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+            <option value="200">200</option>
+        </select>
+    </div>
+
+    <div class="table-responsive">
+        <table class="table table-hover table-brand table-admin table-sm mb-0">
+            <thead>
+                <tr>
+                    <th>Время</th>
+                    <th>Класс</th>
+                    <th>Пользователь</th>
+                    <th>Организация</th>
+                    <th>Событие</th>
+                    <th>Объект</th>
+                    <th class="text-end">Код</th>
+                    <th class="text-end">мс</th>
+                    <th>IP-адрес</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (result.Items.Count == 0)
+                {
+                    <tr>
+                        <td colspan="9" class="text-center text-muted py-4">@(loading ? "Загрузка..." : "Записей нет")</td>
+                    </tr>
+                }
+
+                @foreach (var e in result.Items)
+                {
+                    <tr role="button" @onclick="() => Toggle(e.Id)">
+                        <td class="text-nowrap"><LocalTime Value="e.CreatedAt" /></td>
+                        <td><LevelBadge Level="e.Level" /></td>
+                        <td>@(string.IsNullOrEmpty(e.Login) ? "—" : e.Login)</td>
+                        <td>@OrganizationName(e.OrganizationId)</td>
+                        <td class="audit-message">@e.Message</td>
+                        <td class="small">@e.Entity@(string.IsNullOrEmpty(e.EntityId) ? string.Empty : $" {e.EntityId}")</td>
+                        <td class="text-end">@e.StatusCode</td>
+                        <td class="text-end">@e.DurationMs</td>
+                        <td>@e.IpAddress</td>
+                    </tr>
+
+                    @if (expanded.Contains(e.Id))
+                    {
+                        <tr>
+                            <td colspan="9" class="bg-light">
+                                <div class="small mb-1">
+                                    <span class="text-muted">Действие:</span> @e.Action
+                                    @if (!string.IsNullOrEmpty(e.Method))
+                                    {
+                                        <span class="ms-3 text-muted">Запрос:</span> @($"{e.Method} {e.Path}")
+                                    }
+                                </div>
+                                @if (!string.IsNullOrEmpty(e.Details))
+                                {
+                                    <div class="audit-details">@e.Details</div>
+                                }
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+
+    @if (TotalPages > 1)
+    {
+        <div class="card-footer d-flex justify-content-between align-items-center">
+            <span class="small text-muted">Страница @pageNumber из @TotalPages</span>
+
+            <div class="btn-group">
+                <button class="btn btn-sm btn-outline-primary" disabled="@(pageNumber <= 1 || loading)" @onclick="() => GoToAsync(1)">«</button>
+                <button class="btn btn-sm btn-outline-primary" disabled="@(pageNumber <= 1 || loading)" @onclick="() => GoToAsync(pageNumber - 1)">Назад</button>
+                <button class="btn btn-sm btn-outline-primary" disabled="@(pageNumber >= TotalPages || loading)" @onclick="() => GoToAsync(pageNumber + 1)">Вперёд</button>
+                <button class="btn btn-sm btn-outline-primary" disabled="@(pageNumber >= TotalPages || loading)" @onclick="() => GoToAsync(TotalPages)">»</button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private List<OrganizationDto> organizations = [];
+    private Dictionary<Guid, string> organizationNames = [];
+    private AuditFilter filter = new();
+    private AuditPageDto result = new();
+    private readonly HashSet<long> expanded = [];
+    private int pageNumber = 1;
+    private int pageSize = 50;
+    private bool loading;
+    private string? errorMessage;
+
+    private int TotalPages => Math.Max(1, (int)Math.Ceiling(result.TotalCount / (double)Math.Max(1, pageSize)));
+
+    private string levelValue
+    {
+        get => filter.Level?.ToString() ?? string.Empty;
+        set => filter.Level = Enum.TryParse<AuditLevel>(value, out var level) ? level : null;
+    }
+
+    private string organizationValue
+    {
+        get => filter.OrganizationId?.ToString() ?? string.Empty;
+        set => filter.OrganizationId = Guid.TryParse(value, out var id) ? id : null;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            organizations = await Api.GetOrganizationsAsync();
+            organizationNames = organizations.ToDictionary(o => o.Id, o => o.Name);
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+
+        await LoadAsync();
+    }
+
+    private string OrganizationName(Guid? id) =>
+        id.HasValue ? organizationNames.GetValueOrDefault(id.Value, "удалена") : "—";
+
+    private void Toggle(long id)
+    {
+        if (!expanded.Remove(id))
+        {
+            expanded.Add(id);
+        }
+    }
+
+    private Task ApplyAsync() => GoToAsync(1);
+
+    private Task ResetAsync()
+    {
+        filter = new AuditFilter();
+        return GoToAsync(1);
+    }
+
+    private async Task GoToAsync(int target)
+    {
+        pageNumber = Math.Max(1, target);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        loading = true;
+        errorMessage = null;
+
+        try
+        {
+            result = await Api.GetAuditAsync(filter, pageNumber, pageSize, ClientTime.OffsetMinutes);
+            expanded.Clear();
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+}

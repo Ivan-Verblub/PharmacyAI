@@ -1,12 +1,14 @@
 using DataAPI.Common;
 using DataAPI.Infrastructure;
 using DataAPI.Models;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace DataAPI.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/[controller]")]
 public class ProductsController : ControllerBase
 {
@@ -142,6 +144,7 @@ public class ProductsController : ControllerBase
     }
 
     [HttpPost]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<ActionResult<Product>> Create(Product product, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(product.Name))
@@ -167,6 +170,7 @@ public class ProductsController : ControllerBase
     }
 
     [HttpPut("{id}")]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<IActionResult> Update(string id, Product product, CancellationToken cancellationToken)
     {
         if (id != product.Id)
@@ -174,7 +178,7 @@ public class ProductsController : ControllerBase
             return BadRequest("Route ID and body ID must match.");
         }
 
-        var existing = await _db.Products.FindAsync([id], cancellationToken);
+        var existing = await _db.Products.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
         if (existing is null)
         {
@@ -204,9 +208,10 @@ public class ProductsController : ControllerBase
     }
 
     [HttpDelete("{id}")]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
     {
-        var existing = await _db.Products.FindAsync([id], cancellationToken);
+        var existing = await _db.Products.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
         if (existing is null)
         {

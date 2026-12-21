@@ -1,4 +1,4 @@
-﻿using DataAPI.Services;
+using DataAPI.Services;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -18,23 +18,39 @@ public record RecommendationAnalysisItem(
 public class RecommendationAnalysisService
 {
     private readonly HttpClient _httpClient;
-    private readonly IConfiguration _configuration;
+    private readonly SystemSettingsStore _settings;
     private readonly ILogger<RecommendationAnalysisService> _logger;
 
     public RecommendationAnalysisService(
         HttpClient httpClient,
-        IConfiguration configuration,
+        SystemSettingsStore settings,
         ILogger<RecommendationAnalysisService> logger)
     {
         _httpClient = httpClient;
-        _configuration = configuration;
+        _settings = settings;
         _logger = logger;
-        _httpClient.Timeout = TimeSpan.FromMinutes(10);
+        _httpClient.Timeout = Timeout.InfiniteTimeSpan;
     }
 
     private const int BatchSize = 20;
-    private static readonly Uri ChatCompletionsUri =
-        new("http://localhost:11434/v1/chat/completions");
+
+    /// <summary>Количество пакетов последнего расчёта, которые модель не обработала.</summary>
+    public int FailedBatches { get; private set; }
+
+    /// <summary>Текст последней ошибки обращения к модели.</summary>
+    public string? LastError { get; private set; }
+
+    private static Uri BuildChatCompletionsUri(AiSettings ai)
+    {
+        var baseUrl = string.IsNullOrWhiteSpace(ai.BaseUrl) ? "http://localhost:11434/v1/" : ai.BaseUrl.Trim();
+
+        if (!baseUrl.EndsWith('/'))
+        {
+            baseUrl += "/";
+        }
+
+        return new Uri(new Uri(baseUrl), "chat/completions");
+    }
 
     /// <summary>
     /// Отправляет позиции в модель пакетами. Позиции, которые модель не вернула
@@ -54,7 +70,10 @@ public class RecommendationAnalysisService
             return result;
         }
 
+        var ai = await _settings.GetAiAsync(cancellationToken);
         var batches = prompt.Products.Chunk(BatchSize).ToList();
+        FailedBatches = 0;
+        LastError = null;
 
         for (var i = 0; i < batches.Count; i++)
         {
@@ -63,11 +82,14 @@ public class RecommendationAnalysisService
 
             try
             {
-                items = await AnalyzeBatchAsync(prompt, batch, cancellationToken);
+                items = await AnalyzeBatchAsync(ai, prompt, batch, cancellationToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException
                                        || !cancellationToken.IsCancellationRequested)
             {
+                FailedBatches++;
+                LastError = ex.Message;
+
                 _logger.LogWarning(
                     ex,
                     "AI analysis failed for batch {Batch}. Using precalculated recommendations.",
@@ -85,15 +107,16 @@ public class RecommendationAnalysisService
     }
 
     private async Task<IReadOnlyList<RecommendationAnalysisItem>> AnalyzeBatchAsync(
+        AiSettings ai,
         RecommendationPrompt prompt,
         IReadOnlyList<ProductForecastContext> products,
         CancellationToken cancellationToken)
     {
-        var apiKey = "ollama";
+        var apiKey = string.IsNullOrWhiteSpace(ai.ApiKey) ? "ollama" : ai.ApiKey.Trim();
 
         var requestData = new
         {
-            model = "bonsai-2",
+            model = ai.Model,
             stream = true,
             messages = new object[]
             {
@@ -126,15 +149,23 @@ public class RecommendationAnalysisService
 
         using var request = new HttpRequestMessage(
             HttpMethod.Post,
-            ChatCompletionsUri);
+            BuildChatCompletionsUri(ai));
 
-        request.Headers.Authorization =
-            new AuthenticationHeaderValue("Bearer", apiKey);
+        if (string.Equals(ai.Provider, "AzureOpenAI", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(ai.Provider, "Azure", StringComparison.OrdinalIgnoreCase))
+        {
+            request.Headers.Add("api-key", apiKey);
+        }
+        else
+        {
+            request.Headers.Authorization =
+                new AuthenticationHeaderValue("Bearer", apiKey);
+        }
 
         request.Content = JsonContent.Create(requestData);
 
         using var timeoutCts = new CancellationTokenSource(
-            TimeSpan.FromSeconds(120));
+            TimeSpan.FromSeconds(ai.TimeoutSeconds > 0 ? ai.TimeoutSeconds : 120));
 
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
             timeoutCts.Token,

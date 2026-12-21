@@ -131,6 +131,7 @@
             </div>
         </div>
 
+<AuthorizeView Roles="Administrator,Manager">
         <div class="d-flex justify-content-end mt-3">
             <Button Color="ButtonColor.Primary"
                     Disabled="@isAnalyzing"
@@ -138,6 +139,7 @@
                 Анализировать
             </Button>
         </div>
+</AuthorizeView>
     </div>
 </div>
 

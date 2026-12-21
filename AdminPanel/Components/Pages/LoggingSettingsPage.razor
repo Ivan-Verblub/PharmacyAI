@@ -1,0 +1,123 @@
+@page "/settings/logging"
+@inject AdminApi Api
+
+<PageTitle>Журналирование — Админ-панель</PageTitle>
+
+<h1>Журналирование</h1>
+
+@if (errorMessage is not null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+@if (savedMessage is not null)
+{
+    <div class="alert alert-success">@savedMessage</div>
+}
+
+@if (settings is null)
+{
+    <div class="text-muted">Загрузка...</div>
+}
+else
+{
+    <div class="card" style="max-width: 46rem;">
+        <div class="card-header">Уровень журналирования действий пользователей</div>
+
+        <div class="card-body">
+            <div class="mb-3">
+                <label class="form-label">Минимальный класс записываемых событий</label>
+
+                @foreach (var level in Names.Levels)
+                {
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="minLevel" id="@($"lvl{level}")"
+                               checked="@(settings.MinimumLevel == level)"
+                               @onchange="() => settings.MinimumLevel = level" />
+                        <label class="form-check-label" for="@($"lvl{level}")">
+                            <LevelBadge Level="level" />
+                            <span class="ms-2">@LevelHint(level)</span>
+                        </label>
+                    </div>
+                }
+            </div>
+
+            <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" id="logReads" @bind="settings.LogReadOperations"
+                       disabled="@(settings.MinimumLevel != AuditLevel.Information)" />
+                <label class="form-check-label" for="logReads">Записывать операции чтения (просмотр списков и карточек)</label>
+                <div class="form-text">
+                    Действует только при уровне «Информация». Вход, выход, изменения данных, импорт и анализ записываются всегда.
+                </div>
+            </div>
+
+            <div class="mb-3" style="max-width: 16rem;">
+                <label class="form-label">Срок хранения записей, дней</label>
+                <input class="form-control" type="number" min="0" max="3650" @bind="settings.RetentionDays" />
+                <div class="form-text">0 — хранить без ограничения. Старые записи удаляются раз в час.</div>
+            </div>
+        </div>
+
+        <div class="card-footer d-flex justify-content-end gap-2">
+            <button class="btn btn-secondary" disabled="@saving" @onclick="LoadAsync">Отменить</button>
+            <button class="btn btn-primary" disabled="@saving" @onclick="SaveAsync">Сохранить</button>
+        </div>
+    </div>
+}
+
+@code {
+    private LoggingSettings? settings;
+    private bool saving;
+    private string? errorMessage;
+    private string? savedMessage;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private static string LevelHint(AuditLevel level) => level switch
+    {
+        AuditLevel.Information => "все действия: вход и выход, изменения данных, импорт, анализ, а также всё ниже",
+        AuditLevel.Warning => "отказы в доступе, неудачные входы, отклонённые запросы и ошибки",
+        _ => "только ошибки: сбои сервиса, импорта и анализа"
+    };
+
+    private async Task LoadAsync()
+    {
+        errorMessage = null;
+        savedMessage = null;
+
+        try
+        {
+            settings = await Api.GetLoggingSettingsAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (settings is null)
+        {
+            return;
+        }
+
+        errorMessage = null;
+        savedMessage = null;
+        saving = true;
+
+        try
+        {
+            await Api.SaveLoggingSettingsAsync(settings);
+            savedMessage = "Настройки журналирования сохранены.";
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+}

@@ -1,12 +1,14 @@
 using DataAPI.Common;
 using DataAPI.Infrastructure;
 using DataAPI.Models;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace DataAPI.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/[controller]")]
 public class FlowsController : ControllerBase
 {
@@ -166,6 +168,7 @@ public class FlowsController : ControllerBase
     }
 
     [HttpPost]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<ActionResult<Flow>> Create(Flow flow, CancellationToken cancellationToken)
     {
         var validationError = await ValidateAsync(flow, cancellationToken);
@@ -186,6 +189,7 @@ public class FlowsController : ControllerBase
     }
 
     [HttpPut("{id}")]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<IActionResult> Update(string id, Flow flow, CancellationToken cancellationToken)
     {
         if (id != flow.Id)
@@ -193,7 +197,7 @@ public class FlowsController : ControllerBase
             return BadRequest("Route ID and body ID must match.");
         }
 
-        var existing = await _db.Flows.FindAsync([id], cancellationToken);
+        var existing = await _db.Flows.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
         if (existing is null)
         {
@@ -223,9 +227,10 @@ public class FlowsController : ControllerBase
     }
 
     [HttpDelete("{id}")]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
     {
-        var existing = await _db.Flows.FindAsync([id], cancellationToken);
+        var existing = await _db.Flows.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
         if (existing is null)
         {

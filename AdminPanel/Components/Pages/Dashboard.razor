@@ -1,0 +1,252 @@
+@page "/"
+@implements IDisposable
+@inject AdminApi Api
+
+<PageTitle>Активность — Админ-панель</PageTitle>
+
+<h1>Активность</h1>
+
+<div class="toolbar">
+    <div class="form-check form-switch mb-0">
+        <input class="form-check-input" type="checkbox" id="autoRefresh"
+               checked="@autoRefresh" @onchange="ToggleAutoRefresh" />
+        <label class="form-check-label" for="autoRefresh">Обновлять каждые 30 секунд</label>
+    </div>
+
+    <button class="btn btn-primary" disabled="@loading" @onclick="LoadAsync">Обновить</button>
+</div>
+
+@if (errorMessage is not null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+@if (stats is not null)
+{
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-lg-3">
+            <div class="card stat-card h-100">
+                <div class="card-body">
+                    <div class="stat-value">@stats.OnlineUsers</div>
+                    <div class="stat-label">Активных пользователей</div>
+                    <div class="stat-sub">за последние @stats.ActiveUserWindowMinutes мин; сеансов: @stats.OpenSessions</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-lg-3">
+            <div class="card stat-card h-100">
+                <div class="card-body">
+                    <div class="stat-value">@stats.ActiveUsers <span class="fs-6 text-muted">/ @stats.Users</span></div>
+                    <div class="stat-label">Пользователей (активных / всего)</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-lg-3">
+            <div class="card stat-card h-100">
+                <div class="card-body">
+                    <div class="stat-value">@stats.ActiveOrganizations <span class="fs-6 text-muted">/ @stats.Organizations</span></div>
+                    <div class="stat-label">Организаций (активных / всего)</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-lg-3">
+            <div class="card stat-card h-100">
+                <div class="card-body">
+                    <div class="d-flex gap-3">
+                        <div><div class="stat-value text-danger">@stats.Errors24h</div><div class="stat-sub">ошибок</div></div>
+                        <div><div class="stat-value text-warning">@stats.Warnings24h</div><div class="stat-sub">внимание</div></div>
+                        <div><div class="stat-value">@stats.Information24h</div><div class="stat-sub">информация</div></div>
+                    </div>
+                    <div class="stat-label mt-1">События журнала за 24 часа</div>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<div class="card">
+    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <span>Открытые сеансы</span>
+
+        <div class="form-check mb-0">
+            <input class="form-check-input" type="checkbox" id="allSessions"
+                   checked="@allSessions" @onchange="ToggleAllSessions" />
+            <label class="form-check-label small" for="allSessions">
+                Показать все открытые (не только активные за @(stats?.ActiveUserWindowMinutes ?? 15) мин)
+            </label>
+        </div>
+    </div>
+
+    <div class="table-responsive">
+        <table class="table table-hover table-brand table-admin mb-0">
+            <thead>
+                <tr>
+                    <th>Пользователь</th>
+                    <th>Роль</th>
+                    <th>Организация</th>
+                    <th>Приложение</th>
+                    <th>Последняя активность</th>
+                    <th>Вход</th>
+                    <th>Действует до</th>
+                    <th>IP-адрес</th>
+                    <th>Браузер</th>
+                    <th class="col-actions"></th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (sessions.Count == 0)
+                {
+                    <tr>
+                        <td colspan="10" class="text-center text-muted py-4">@(loading ? "Загрузка..." : "Нет сеансов")</td>
+                    </tr>
+                }
+
+                @foreach (var s in sessions)
+                {
+                    <tr>
+                        <td><span class="online-dot"></span>@s.Login</td>
+                        <td>@Names.Role(s.Role)</td>
+                        <td>@s.OrganizationName</td>
+                        <td>@Names.Client(s.Client)</td>
+                        <td><LocalTime Value="s.LastActivityAt" /></td>
+                        <td><LocalTime Value="s.CreatedAt" /></td>
+                        <td><LocalTime Value="s.ExpiresAt" /></td>
+                        <td>@s.IpAddress</td>
+                        <td><div class="user-agent" title="@s.UserAgent">@s.UserAgent</div></td>
+                        <td class="col-actions">
+                            <button class="btn btn-sm btn-outline-danger" @onclick="() => AskRevoke(s)">Завершить</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<ConfirmDialog @bind-Visible="confirmVisible"
+               Title="Завершение сеанса"
+               Message="@($"Завершить сеанс пользователя {sessionToRevoke?.Login} ({Names.Client(sessionToRevoke?.Client)})? Пользователю потребуется войти снова.")"
+               ConfirmText="Завершить"
+               OnConfirm="RevokeAsync" />
+
+@code {
+    private AdminStatsDto? stats;
+    private List<SessionDto> sessions = [];
+    private bool loading;
+    private bool allSessions;
+    private bool autoRefresh = true;
+    private string? errorMessage;
+
+    private bool confirmVisible;
+    private SessionDto? sessionToRevoke;
+
+    private PeriodicTimer? timer;
+    private CancellationTokenSource? timerCts;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        StartTimer();
+    }
+
+    private async Task LoadAsync()
+    {
+        loading = true;
+        errorMessage = null;
+
+        try
+        {
+            var statsTask = Api.GetStatsAsync();
+            var sessionsTask = Api.GetSessionsAsync(allSessions);
+            await Task.WhenAll(statsTask, sessionsTask);
+
+            stats = statsTask.Result;
+            sessions = sessionsTask.Result;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void StartTimer()
+    {
+        timerCts?.Cancel();
+
+        if (!autoRefresh)
+        {
+            return;
+        }
+
+        timerCts = new CancellationTokenSource();
+        timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+        var token = timerCts.Token;
+        var current = timer;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (await current.WaitForNextTickAsync(token))
+                {
+                    await InvokeAsync(async () =>
+                    {
+                        await LoadAsync();
+                        StateHasChanged();
+                    });
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        });
+    }
+
+    private void ToggleAutoRefresh(ChangeEventArgs e)
+    {
+        autoRefresh = e.Value is true;
+        StartTimer();
+    }
+
+    private async Task ToggleAllSessions(ChangeEventArgs e)
+    {
+        allSessions = e.Value is true;
+        await LoadAsync();
+    }
+
+    private void AskRevoke(SessionDto session)
+    {
+        sessionToRevoke = session;
+        confirmVisible = true;
+    }
+
+    private async Task RevokeAsync()
+    {
+        if (sessionToRevoke is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await Api.RevokeSessionAsync(sessionToRevoke.Id);
+            confirmVisible = false;
+            await LoadAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            confirmVisible = false;
+            errorMessage = ex.Message;
+        }
+    }
+
+    public void Dispose()
+    {
+        timerCts?.Cancel();
+        timer?.Dispose();
+    }
+}

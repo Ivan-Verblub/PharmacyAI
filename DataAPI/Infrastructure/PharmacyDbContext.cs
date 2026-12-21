@@ -12,10 +12,19 @@ namespace DataAPI.Infrastructure;
 /// </summary>
 public class PharmacyDbContext : DbContext
 {
-    public PharmacyDbContext(DbContextOptions<PharmacyDbContext> options)
+    private readonly ITenantContext _tenant;
+
+    public PharmacyDbContext(DbContextOptions<PharmacyDbContext> options, ITenantContext tenant)
         : base(options)
     {
+        _tenant = tenant;
     }
+
+    /// <summary>
+    /// Организация, данными которой ограничены запросы. Используется глобальным
+    /// фильтром EF Core и вычисляется для каждого экземпляра контекста.
+    /// </summary>
+    public Guid CurrentOrganizationId => _tenant.OrganizationId ?? Guid.Empty;
 
     public DbSet<Product> Products => Set<Product>();
     public DbSet<Flow> Flows => Set<Flow>();
@@ -23,6 +32,14 @@ public class PharmacyDbContext : DbContext
     public DbSet<Recommendation> Recommendations => Set<Recommendation>();
     public DbSet<Branch> Branches => Set<Branch>();
     public DbSet<Unit> Units => Set<Unit>();
+
+    public DbSet<Organization> Organizations => Set<Organization>();
+    public DbSet<OrganizationContact> OrganizationContacts => Set<OrganizationContact>();
+    public DbSet<AppUser> Users => Set<AppUser>();
+    public DbSet<UserSession> UserSessions => Set<UserSession>();
+    public DbSet<AuditLogEntry> AuditLog => Set<AuditLogEntry>();
+    public DbSet<SystemSetting> SystemSettings => Set<SystemSetting>();
+    public DbSet<OrganizationSettingsRecord> OrganizationSettings => Set<OrganizationSettingsRecord>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -40,12 +57,71 @@ public class PharmacyDbContext : DbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.Entity<Product>().ToTable("products");
-        modelBuilder.Entity<Flow>().ToTable("flows");
-        modelBuilder.Entity<Stock>().ToTable("stocks");
-        modelBuilder.Entity<Recommendation>().ToTable("recommendations");
-        modelBuilder.Entity<Branch>().ToTable("branches");
-        modelBuilder.Entity<Unit>().ToTable("units");
+        // Данные организаций.
+        ConfigureTenantEntity<Product>(modelBuilder, "products");
+        ConfigureTenantEntity<Flow>(modelBuilder, "flows");
+        ConfigureTenantEntity<Stock>(modelBuilder, "stocks");
+        ConfigureTenantEntity<Recommendation>(modelBuilder, "recommendations");
+        ConfigureTenantEntity<Branch>(modelBuilder, "branches");
+        ConfigureTenantEntity<Unit>(modelBuilder, "units");
+
+        // Организации и пользователи.
+        modelBuilder.Entity<Organization>(e =>
+        {
+            e.ToTable("organizations");
+            e.HasKey(x => x.Id);
+            e.HasMany(x => x.Contacts)
+                .WithOne()
+                .HasForeignKey(x => x.OrganizationId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasMany(x => x.Users)
+                .WithOne(x => x.Organization)
+                .HasForeignKey(x => x.OrganizationId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<OrganizationContact>(e =>
+        {
+            e.ToTable("organization_contacts");
+            e.HasKey(x => x.Id);
+        });
+
+        modelBuilder.Entity<AppUser>(e =>
+        {
+            e.ToTable("users");
+            e.HasKey(x => x.Id);
+        });
+
+        modelBuilder.Entity<UserSession>(e =>
+        {
+            e.ToTable("user_sessions");
+            e.HasKey(x => x.Id);
+            e.HasOne(x => x.User)
+                .WithMany()
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AuditLogEntry>(e =>
+        {
+            e.ToTable("audit_log");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).UseIdentityAlwaysColumn();
+        });
+
+        modelBuilder.Entity<SystemSetting>(e =>
+        {
+            e.ToTable("system_settings");
+            e.HasKey(x => x.Key);
+            e.Property(x => x.Value).HasColumnType("jsonb");
+        });
+
+        modelBuilder.Entity<OrganizationSettingsRecord>(e =>
+        {
+            e.ToTable("organization_settings");
+            e.HasKey(x => x.OrganizationId);
+            e.Property(x => x.Value).HasColumnType("jsonb");
+        });
 
         foreach (var entity in modelBuilder.Model.GetEntityTypes())
         {
@@ -56,14 +132,52 @@ public class PharmacyDbContext : DbContext
                 property.SetColumnName(ToSnakeCase(property.Name));
             }
         }
+    }
 
-        // Идентификаторы задаются приложением (Guid или код из файла импорта).
-        modelBuilder.Entity<Product>().Property(x => x.Id).ValueGeneratedNever();
-        modelBuilder.Entity<Flow>().Property(x => x.Id).ValueGeneratedNever();
-        modelBuilder.Entity<Stock>().Property(x => x.Id).ValueGeneratedNever();
-        modelBuilder.Entity<Recommendation>().Property(x => x.Id).ValueGeneratedNever();
-        modelBuilder.Entity<Branch>().Property(x => x.Id).ValueGeneratedNever();
-        modelBuilder.Entity<Unit>().Property(x => x.Id).ValueGeneratedNever();
+    private void ConfigureTenantEntity<T>(ModelBuilder modelBuilder, string table)
+        where T : class, ITenantEntity
+    {
+        modelBuilder.Entity<T>(e =>
+        {
+            e.ToTable(table);
+            e.HasKey(x => new { x.OrganizationId, x.Id });
+            e.Property(x => x.Id).ValueGeneratedNever();
+
+            // Пользователь видит и изменяет только данные своей организации.
+            e.HasQueryFilter(x => x.OrganizationId == CurrentOrganizationId);
+        });
+    }
+
+    /// <summary>
+    /// Новые записи данных всегда получают организацию текущего пользователя,
+    /// независимо от того, что пришло от клиента.
+    /// </summary>
+    private void StampTenant()
+    {
+        foreach (var entry in ChangeTracker.Entries<ITenantEntity>())
+        {
+            if (entry.State == EntityState.Added)
+            {
+                entry.Entity.OrganizationId = _tenant.RequireOrganizationId();
+            }
+            else if (entry.State is EntityState.Modified or EntityState.Deleted
+                     && entry.Entity.OrganizationId != _tenant.OrganizationId)
+            {
+                throw new InvalidOperationException("Попытка изменить данные другой организации.");
+            }
+        }
+    }
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        StampTenant();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        StampTenant();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
     public static string ToSnakeCase(string name)

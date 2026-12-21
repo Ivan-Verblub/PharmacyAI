@@ -379,3 +379,63 @@ a:hover, .btn-link:hover {
 }
 
 
+
+/* ---------- Страница входа ---------- */
+
+.login-shell {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5rem;
+    background: linear-gradient(135deg, var(--brand-dark) 0%, var(--brand) 60%, var(--brand-light) 100%);
+}
+
+.login-card {
+    width: 100%;
+    max-width: 400px;
+    background: #fff;
+    border-radius: 0.75rem;
+    box-shadow: 0 1rem 2.5rem rgba(25, 23, 26, 0.25);
+    overflow: hidden;
+}
+
+.login-brand {
+    background: var(--brand-dark);
+    color: #fff;
+    padding: 1.25rem 1.5rem;
+}
+
+.login-product {
+    margin-top: 0.25rem;
+    font-size: 0.85rem;
+    letter-spacing: 0.04em;
+    color: var(--brand-light);
+}
+
+.login-body {
+    padding: 1.5rem;
+}
+
+.login-title {
+    font-size: 1.4rem;
+    margin-bottom: 1.25rem;
+}
+
+.nav-user {
+    border-top: 1px solid rgba(255, 255, 255, 0.15);
+    padding-top: 0.75rem;
+    font-size: 0.85rem;
+    color: rgba(255, 255, 255, 0.85);
+}
+
+.nav-user .nav-user-name {
+    font-weight: 500;
+    color: #fff;
+}
+
+.nav-user .btn-logout {
+    color: var(--brand-light);
+    padding: 0;
+    font-size: 0.85rem;
+}

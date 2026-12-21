@@ -14,6 +14,7 @@
            @bind="search"
            @bind:after="ApplySearchAsync" />
 
+<AuthorizeView Roles="Administrator,Manager">
     <div class="d-flex gap-2">
         <Button Color="ButtonColor.Secondary"
                 Disabled="@(SelectedIds.Count == 0)"
@@ -26,6 +27,7 @@
             Добавить
         </Button>
     </div>
+</AuthorizeView>
 </div>
 
 @if (errorMessage is not null)

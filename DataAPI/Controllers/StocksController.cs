@@ -1,12 +1,14 @@
 using DataAPI.Common;
 using DataAPI.Infrastructure;
 using DataAPI.Models;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace DataAPI.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/[controller]")]
 public class StocksController : ControllerBase
 {
@@ -166,6 +168,7 @@ public class StocksController : ControllerBase
     }
 
     [HttpPost]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<ActionResult<Stock>> Create(Stock stock, CancellationToken cancellationToken)
     {
         var validationError = await ValidateAsync(stock, cancellationToken);
@@ -186,6 +189,7 @@ public class StocksController : ControllerBase
     }
 
     [HttpPut("{id}")]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<IActionResult> Update(string id, Stock stock, CancellationToken cancellationToken)
     {
         if (id != stock.Id)
@@ -193,7 +197,7 @@ public class StocksController : ControllerBase
             return BadRequest("Route ID and body ID must match.");
         }
 
-        var existing = await _db.Stocks.FindAsync([id], cancellationToken);
+        var existing = await _db.Stocks.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
         if (existing is null)
         {
@@ -221,9 +225,10 @@ public class StocksController : ControllerBase
     }
 
     [HttpDelete("{id}")]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
     {
-        var existing = await _db.Stocks.FindAsync([id], cancellationToken);
+        var existing = await _db.Stocks.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
         if (existing is null)
         {

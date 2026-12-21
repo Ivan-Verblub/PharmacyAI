@@ -1,0 +1,48 @@
+<nav class="brand-sidebar d-flex flex-column p-3">
+
+    <a class="brand-logo d-block mb-1" href="">
+        <img src="img/logo-4it-white.svg" alt="4iT" height="34" />
+    </a>
+
+    <div class="brand-product mb-4">
+        Администрирование
+    </div>
+
+    <ul class="nav flex-column gap-1">
+        <li class="nav-item">
+            <NavLink class="nav-link" href="" Match="NavLinkMatch.All">Активность</NavLink>
+        </li>
+        <li class="nav-item">
+            <NavLink class="nav-link" href="organizations">Организации</NavLink>
+        </li>
+        <li class="nav-item">
+            <NavLink class="nav-link" href="users">Пользователи</NavLink>
+        </li>
+        <li class="nav-item">
+            <NavLink class="nav-link" href="audit">Журнал</NavLink>
+        </li>
+        <li class="nav-item">
+            <NavLink class="nav-link" href="settings/logging">Журналирование</NavLink>
+        </li>
+        <li class="nav-item">
+            <NavLink class="nav-link" href="settings/ai">Настройки ИИ</NavLink>
+        </li>
+    </ul>
+
+    <AuthorizeView>
+        <div class="nav-user mt-auto">
+            <div class="nav-user-name">@context.User.Identity?.Name</div>
+            <div>@context.User.FindFirst(UserClaims.OrganizationName)?.Value</div>
+            <div class="small opacity-75">@Names.Role(context.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value)</div>
+
+            <form action="account/logout" method="post" class="mt-1">
+                <AntiforgeryToken />
+                <button type="submit" class="btn btn-link btn-logout">Выйти</button>
+            </form>
+        </div>
+    </AuthorizeView>
+
+    <div class="brand-values pt-4">
+        автоматизация · ответственность · прозрачность · вовлеченность
+    </div>
+</nav>

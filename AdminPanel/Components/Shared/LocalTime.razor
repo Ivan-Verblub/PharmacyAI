@@ -1,0 +1,16 @@
+@inject ClientTime ClientTime
+
+<span title="UTC: @(Value?.ToString("dd.MM.yyyy HH:mm:ss"))">@ClientTime.Format(Value, Format)</span>
+
+@code {
+    /// <summary>Дата и время в UTC.</summary>
+    [Parameter]
+    public DateTime? Value { get; set; }
+
+    [Parameter]
+    public string Format { get; set; } = "dd.MM.yyyy HH:mm:ss";
+
+    // Перерисовка при определении часового пояса браузера.
+    [CascadingParameter(Name = "TimeOffset")]
+    public int TimeOffset { get; set; }
+}

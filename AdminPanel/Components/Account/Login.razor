@@ -1,0 +1,94 @@
+@page "/account/login"
+@layout AccountLayout
+@attribute [AllowAnonymous]
+@using System.ComponentModel.DataAnnotations
+@inject AuthApi AuthApi
+@inject NavigationManager Navigation
+
+<PageTitle>Вход — Админ-панель</PageTitle>
+
+<div class="login-card">
+    <div class="login-brand">
+        <img src="img/logo-4it-white.svg" alt="4iT" height="34" />
+        <div class="login-product">Администрирование</div>
+    </div>
+
+    <div class="login-body">
+        <h1 class="login-title">Вход</h1>
+
+        @if (Expired == true && errorMessage is null)
+        {
+            <div class="alert alert-warning small">Сеанс завершён. Войдите снова.</div>
+        }
+
+        @if (errorMessage is not null)
+        {
+            <div class="alert alert-danger small">@errorMessage</div>
+        }
+
+        <EditForm Model="Input" method="post" OnValidSubmit="LoginAsync" FormName="login" Enhance="false">
+            <DataAnnotationsValidator />
+
+            <div class="mb-3">
+                <label class="form-label" for="login">Логин или e-mail</label>
+                <InputText id="login" class="form-control" @bind-Value="Input.Login" autocomplete="username" autofocus />
+                <ValidationMessage For="() => Input.Login" class="text-danger small" />
+            </div>
+
+            <div class="mb-4">
+                <label class="form-label" for="password">Пароль</label>
+                <InputText id="password" type="password" class="form-control" @bind-Value="Input.Password" autocomplete="current-password" />
+                <ValidationMessage For="() => Input.Password" class="text-danger small" />
+            </div>
+
+            <button type="submit" class="btn btn-primary w-100">Войти</button>
+        </EditForm>
+    </div>
+</div>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm]
+    private LoginInput Input { get; set; } = new();
+
+    [SupplyParameterFromQuery]
+    private string? ReturnUrl { get; set; }
+
+    [SupplyParameterFromQuery]
+    private bool? Expired { get; set; }
+
+    private string? errorMessage;
+
+    private async Task LoginAsync()
+    {
+        var ip = AuthApi.ClientIp(HttpContext);
+
+        var (result, error) = await AuthApi.LoginAsync(
+            Input.Login.Trim(),
+            Input.Password,
+            ip,
+            HttpContext.Request.Headers.UserAgent.ToString());
+
+        if (result is null)
+        {
+            errorMessage = error;
+            Input.Password = string.Empty;
+            return;
+        }
+
+        await AuthApi.SignInAsync(HttpContext, result, ip);
+
+        Navigation.NavigateTo(AuthApi.SafeReturnUrl(ReturnUrl), forceLoad: true);
+    }
+
+    private sealed class LoginInput
+    {
+        [Required(ErrorMessage = "Укажите логин.")]
+        public string Login { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Укажите пароль.")]
+        public string Password { get; set; } = string.Empty;
+    }
+}

@@ -1,10 +1,12 @@
-﻿namespace DataAPI.Services;
+namespace DataAPI.Services;
 
+/// <summary>
+/// Настройки импорта и анализа организации. Хранятся в таблице organization_settings;
+/// значения секции Integration файла конфигурации используются для новых организаций.
+/// </summary>
 public class IntegrationSettings
 {
     public const string SectionName = "Integration";
-
-    public AiSettings Ai { get; set; } = new();
 
     public AnalysisSettings Analysis { get; set; } = new();
 
@@ -15,6 +17,7 @@ public class IntegrationSettings
     public ImportSettings Unit { get; set; } = new();
 }
 
+/// <summary>Настройки ИИ-модели (общие для системы, задаются в админ-панели).</summary>
 public class AiSettings
 {
     public string Provider { get; set; } = "Ollama";
@@ -22,6 +25,19 @@ public class AiSettings
     public string Model { get; set; } = "gemma4:31b";
     public string BaseUrl { get; set; } = "http://localhost:11434/v1/";
     public int TimeoutSeconds { get; set; } = 60;
+}
+
+/// <summary>Настройки журнала действий пользователей (задаются в админ-панели).</summary>
+public class LoggingSettings
+{
+    /// <summary>Минимальный уровень записываемых событий.</summary>
+    public DataAPI.Models.AuditLevel MinimumLevel { get; set; } = DataAPI.Models.AuditLevel.Information;
+
+    /// <summary>Записывать просмотр данных (GET-запросы). Действует на уровне «Информация».</summary>
+    public bool LogReadOperations { get; set; } = true;
+
+    /// <summary>Срок хранения записей журнала, дней (0 — хранить бессрочно).</summary>
+    public int RetentionDays { get; set; } = 180;
 }
 
 public class AnalysisSettings

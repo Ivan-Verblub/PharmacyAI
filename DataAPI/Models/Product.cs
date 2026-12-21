@@ -1,7 +1,11 @@
 namespace DataAPI.Models
 {
-    public class Product : IEntity
+    public class Product : ITenantEntity
     {
+        /// <summary>Организация-владелец. Заполняется сервером, клиенту не передаётся.</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public Guid OrganizationId { get; set; }
+
         public string Id { get; set; } = string.Empty;
         public string Name { get; set; } = string.Empty;
         public int DeliveryDays { get; set; }

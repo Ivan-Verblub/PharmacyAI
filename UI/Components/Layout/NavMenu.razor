@@ -80,7 +80,21 @@
         </li>
     </ul>
 
-    <div class="brand-values mt-auto pt-4">
+    <AuthorizeView>
+        <div class="nav-user mt-auto">
+            <div class="nav-user-name">@context.User.Identity?.Name</div>
+            <div>@context.User.FindFirst(UserClaims.OrganizationName)?.Value</div>
+            <div class="small opacity-75">@UserClaims.RoleName(context.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value)</div>
+
+            <form action="account/logout" method="post" class="mt-1">
+                <AntiforgeryToken />
+                <input type="hidden" name="returnUrl" value="" />
+                <button type="submit" class="btn btn-link btn-logout">Выйти</button>
+            </form>
+        </div>
+    </AuthorizeView>
+
+    <div class="brand-values pt-4">
         автоматизация · ответственность · прозрачность · вовлеченность
     </div>
 </nav>
