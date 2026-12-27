@@ -7,6 +7,10 @@ using Microsoft.AspNetCore.Components.Authorization;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// При запуске как служба Windows: корректная работа с диспетчером служб и журнал событий Windows.
+// В консоли, на Linux и в Docker вызов ничего не меняет.
+builder.Host.UseWindowsService();
+
 var apiBaseUrl = new Uri(builder.Configuration["DataApi:BaseUrl"] ?? "http://localhost:5298/");
 
 builder.Services.AddRazorComponents()

@@ -12,6 +12,10 @@ using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// При запуске как служба Windows: корректная работа с диспетчером служб и журнал событий Windows.
+// В консоли, на Linux и в Docker вызов ничего не меняет.
+builder.Host.UseWindowsService();
+
 builder.Services
     .AddControllers()
     .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
