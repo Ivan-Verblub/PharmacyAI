@@ -32,5 +32,17 @@ namespace DataAPI.Models
         /// в каждом филиале — даже при нулевом спросе или достаточном остатке.
         /// </summary>
         public int MinPurchaseQuantity { get; set; }
+
+        /// <summary>Группа товаров (узел иерархии). Null — без группы.</summary>
+        public string? GroupId { get; set; }
+
+        /// <summary>Категория товара. Null — без категории.</summary>
+        public string? CategoryId { get; set; }
+
+        /// <summary>
+        /// Цена за базовую единицу. Используется в ABC-анализе по выручке
+        /// (если цена не задана, вклад товара в выручку считается нулевым).
+        /// </summary>
+        public decimal Price { get; set; }
     }
 }

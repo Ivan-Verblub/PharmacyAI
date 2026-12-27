@@ -45,6 +45,16 @@ public class DataImportService
                 CacheKeys.Products,
                 cancellationToken),
 
+            "ProductGroup" => await ReplaceAllAsync(
+                await _reader.ReadProductGroupsAsync(settings, cancellationToken),
+                CacheKeys.ProductGroups,
+                cancellationToken),
+
+            "ProductCategory" => await ReplaceAllAsync(
+                await _reader.ReadProductCategoriesAsync(settings, cancellationToken),
+                CacheKeys.ProductCategories,
+                cancellationToken),
+
             "Flow" => await ReplaceAllAsync(
                 await _reader.ReadFlowsAsync(settings, cancellationToken),
                 CacheKeys.Flows,
@@ -133,7 +143,7 @@ public class DataImportService
 
         _cache.Invalidate(cacheEntity);
 
-        if (cacheEntity == CacheKeys.Units)
+        if (cacheEntity is CacheKeys.Units or CacheKeys.ProductGroups or CacheKeys.ProductCategories)
         {
             _cache.Invalidate(CacheKeys.Products);
         }

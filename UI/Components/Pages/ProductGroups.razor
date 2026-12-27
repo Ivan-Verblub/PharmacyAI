@@ -1,0 +1,306 @@
+@page "/product-groups"
+@rendermode InteractiveServer
+@using UI.Models
+@using UI.Components.Shared
+@inject ApiClient Api
+
+<PageTitle>Группы товаров</PageTitle>
+
+<h1>Группы товаров</h1>
+
+<div class="toolbar">
+    <input class="form-control w-auto"
+           placeholder="Поиск по названию"
+           @bind="search"
+           @bind:event="oninput" />
+
+    <AuthorizeView Roles="Administrator,Manager">
+        <div class="d-flex gap-2">
+            <Button Color="ButtonColor.Secondary"
+                    Disabled="@(selectedId is null)"
+                    @onclick="DeleteSelectedAsync">
+                Удалить
+            </Button>
+
+            <Button Color="ButtonColor.Primary" Outline="true"
+                    Disabled="@(selectedId is null)"
+                    @onclick="() => OpenCreateAsync(selectedId)">
+                Добавить подгруппу
+            </Button>
+
+            <Button Color="ButtonColor.Primary"
+                    @onclick="() => OpenCreateAsync(null)">
+                Добавить группу
+            </Button>
+        </div>
+    </AuthorizeView>
+</div>
+
+@if (errorMessage is not null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+<p class="text-muted small">
+    Группы образуют иерархию любой глубины. Товар относится к одной группе;
+    фильтр и анализ по группе включают все её подгруппы. При удалении группы
+    подгруппы и товары переходят к родительской группе.
+</p>
+
+<div class="entity-table border rounded overflow-hidden">
+    <div class="row g-0 entity-table-header fw-semibold text-secondary">
+        <div class="col-6 entity-cell">Наименование</div>
+        <div class="col-2 entity-cell">Код</div>
+        <div class="col-1 entity-cell text-end">Порядок</div>
+        <div class="col-1 entity-cell text-end">Товаров</div>
+        <div class="col-2 entity-cell text-end">С подгруппами</div>
+    </div>
+
+    @if (VisibleNodes.Count == 0)
+    {
+        <div class="p-4 text-center text-muted">Группы не найдены</div>
+    }
+
+    @foreach (var node in VisibleNodes)
+    {
+        var hasChildren = nodes.Any(x => x.ParentId == node.Id);
+        var isCollapsed = collapsed.Contains(node.Id);
+
+        <div class="row g-0 entity-table-row border-top @(selectedId == node.Id ? "entity-table-row-selected" : string.Empty)"
+             @onclick="() => selectedId = selectedId == node.Id ? null : node.Id"
+             @ondblclick="() => OpenEditAsync(node)">
+            <div class="col-6 entity-cell" style="padding-left: @(0.75 + node.Level * 1.5)rem;">
+                @if (hasChildren && string.IsNullOrWhiteSpace(search))
+                {
+                    <button class="btn btn-link btn-sm p-0 me-1 tree-toggle"
+                            @onclick="() => Toggle(node.Id)"
+                            @onclick:stopPropagation="true">
+                        @(isCollapsed ? "▸" : "▾")
+                    </button>
+                }
+                else
+                {
+                    <span class="tree-toggle me-1"></span>
+                }
+                <span class="@(node.Level == 0 ? "fw-semibold" : string.Empty)" title="@node.Path">@node.Name</span>
+            </div>
+            <div class="col-2 entity-cell">@node.Code</div>
+            <div class="col-1 entity-cell text-end">@node.SortOrder</div>
+            <div class="col-1 entity-cell text-end">@node.ProductCount</div>
+            <div class="col-2 entity-cell text-end">@node.TotalProductCount</div>
+        </div>
+    }
+</div>
+
+<div class="small text-muted mt-2">
+    Групп: @nodes.Count · товаров без группы: @withoutGroup
+</div>
+
+<EntityEditModal TItem="ProductGroup"
+                 @ref="modal"
+                 Title="@modalTitle"
+                 Item="editing"
+                 FormTemplate="GroupForm"
+                 OnSave="SaveAsync" />
+
+@code {
+    private List<ProductGroupNode> nodes = [];
+    private HashSet<string> collapsed = [];
+    private string? selectedId;
+    private string search = string.Empty;
+    private string? errorMessage;
+    private int withoutGroup;
+
+    private EntityEditModal<ProductGroup> modal = default!;
+    private ProductGroup editing = new();
+    private string modalTitle = "Новая группа";
+
+    /// <summary>Узлы с учётом свёрнутых веток и поиска (при поиске показываются совпадения и их предки).</summary>
+    private List<ProductGroupNode> VisibleNodes
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim();
+                var matched = nodes
+                    .Where(x => x.Name.Contains(term, StringComparison.OrdinalIgnoreCase)
+                             || x.Code.Contains(term, StringComparison.OrdinalIgnoreCase))
+                    .Select(x => x.Id)
+                    .ToHashSet();
+
+                var withAncestors = new HashSet<string>(matched);
+
+                foreach (var id in matched)
+                {
+                    var parentId = nodes.FirstOrDefault(x => x.Id == id)?.ParentId;
+
+                    while (parentId is not null && withAncestors.Add(parentId))
+                    {
+                        parentId = nodes.FirstOrDefault(x => x.Id == parentId)?.ParentId;
+                    }
+                }
+
+                return nodes.Where(x => withAncestors.Contains(x.Id)).ToList();
+            }
+
+            var result = new List<ProductGroupNode>();
+
+            foreach (var node in nodes)
+            {
+                if (!IsHidden(node))
+                {
+                    result.Add(node);
+                }
+            }
+
+            return result;
+        }
+    }
+
+    private bool IsHidden(ProductGroupNode node)
+    {
+        var parentId = node.ParentId;
+        var guard = 0;
+
+        while (parentId is not null && guard++ < 64)
+        {
+            if (collapsed.Contains(parentId))
+            {
+                return true;
+            }
+
+            parentId = nodes.FirstOrDefault(x => x.Id == parentId)?.ParentId;
+        }
+
+        return false;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+    }
+
+    private void Toggle(string id)
+    {
+        if (!collapsed.Remove(id))
+        {
+            collapsed.Add(id);
+        }
+    }
+
+    private RenderFragment<ProductGroup> GroupForm => group => @<div class="row g-3">
+        <div class="col-md-8">
+            <label class="form-label">Наименование</label>
+            <input class="form-control" @bind="group.Name" />
+        </div>
+        <div class="col-md-4">
+            <label class="form-label">Код</label>
+            <input class="form-control" @bind="group.Code" />
+        </div>
+        <div class="col-md-8">
+            <GroupSelect Groups="nodes"
+                         Label="Родительская группа"
+                         EmptyText="— Верхний уровень —"
+                         ExcludeId="@(string.IsNullOrWhiteSpace(group.Id) ? null : group.Id)"
+                         Value="@(group.ParentId ?? string.Empty)"
+                         ValueChanged="value => group.ParentId = string.IsNullOrWhiteSpace(value) ? null : value" />
+        </div>
+        <div class="col-md-4">
+            <label class="form-label">Порядок</label>
+            <input class="form-control" type="number" @bind="group.SortOrder" />
+            <div class="form-text">Сортировка внутри родителя.</div>
+        </div>
+    </div>;
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            nodes = await Api.GetProductGroupTreeAsync();
+
+            var noGroup = await Api.GetPaged<Product>(
+                "api/products", 1, 1,
+                filters: new Dictionary<string, string?> { ["groupId"] = GroupSelect.NoGroupValue });
+
+            withoutGroup = noGroup.TotalCount;
+
+            if (selectedId is not null && nodes.All(x => x.Id != selectedId))
+            {
+                selectedId = null;
+            }
+
+            errorMessage = null;
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = "Не удалось загрузить группы товаров. Проверьте подключение к API.";
+            Console.Error.WriteLine(ex);
+        }
+    }
+
+    private async Task OpenCreateAsync(string? parentId)
+    {
+        modalTitle = parentId is null ? "Новая группа" : "Новая подгруппа";
+        editing = new ProductGroup
+        {
+            ParentId = parentId,
+            SortOrder = nodes.Count(x => x.ParentId == parentId) + 1
+        };
+
+        await modal.ShowAsync(editing);
+    }
+
+    private async Task OpenEditAsync(ProductGroupNode node)
+    {
+        modalTitle = "Редактирование группы";
+        editing = new ProductGroup
+        {
+            Id = node.Id,
+            Code = node.Code,
+            Name = node.Name,
+            ParentId = node.ParentId,
+            SortOrder = node.SortOrder
+        };
+
+        await modal.ShowAsync(editing);
+    }
+
+    private async Task SaveAsync(ProductGroup group)
+    {
+        if (string.IsNullOrWhiteSpace(group.Name))
+        {
+            throw new InvalidOperationException("Наименование группы обязательно.");
+        }
+
+        if (string.IsNullOrWhiteSpace(group.Id))
+        {
+            await Api.Create("api/productgroups", group);
+        }
+        else
+        {
+            await Api.Update("api/productgroups", group.Id, group);
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task DeleteSelectedAsync()
+    {
+        if (selectedId is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await Api.Delete("api/productgroups", selectedId);
+            selectedId = null;
+            await LoadAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+}

@@ -21,6 +21,9 @@ public class ProductsController : ControllerBase
         _cache = cache;
     }
 
+    /// <summary>Значение фильтра «не задано» (товары без группы или категории).</summary>
+    public const string NoValue = "-";
+
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<Product>>> GetAll(CancellationToken cancellationToken)
     {
@@ -49,6 +52,9 @@ public class ProductsController : ControllerBase
         [FromQuery] string? search = null,
         [FromQuery] string? sortBy = null,
         [FromQuery] bool sortDescending = false,
+        [FromQuery] string? groupId = null,
+        [FromQuery] bool includeSubgroups = true,
+        [FromQuery] string? categoryId = null,
         CancellationToken cancellationToken = default)
     {
         (page, pageSize) = QueryHelpers.NormalizePaging(page, pageSize);
@@ -59,6 +65,35 @@ public class ProductsController : ControllerBase
         {
             var pattern = QueryHelpers.ContainsPattern(search);
             query = query.Where(x => EF.Functions.ILike(x.Name, pattern));
+        }
+
+        // Отбор по группе: «-» — товары без группы; иначе группа с подгруппами.
+        if (groupId == NoValue)
+        {
+            query = query.Where(x => x.GroupId == null);
+        }
+        else if (!string.IsNullOrWhiteSpace(groupId))
+        {
+            if (includeSubgroups)
+            {
+                var groups = await _db.ProductGroups.AsNoTracking().ToListAsync(cancellationToken);
+                var groupIds = ProductGroupTree.WithDescendants(groups, groupId).ToList();
+
+                query = query.Where(x => x.GroupId != null && groupIds.Contains(x.GroupId));
+            }
+            else
+            {
+                query = query.Where(x => x.GroupId == groupId);
+            }
+        }
+
+        if (categoryId == NoValue)
+        {
+            query = query.Where(x => x.CategoryId == null);
+        }
+        else if (!string.IsNullOrWhiteSpace(categoryId))
+        {
+            query = query.Where(x => x.CategoryId == categoryId);
         }
 
         var totalCount = await query.CountAsync(cancellationToken);
@@ -96,6 +131,18 @@ public class ProductsController : ControllerBase
             nameof(Product.MinPurchaseQuantity) => sortDescending
                 ? query.OrderByDescending(x => x.MinPurchaseQuantity)
                 : query.OrderBy(x => x.MinPurchaseQuantity),
+
+            nameof(Product.Price) => sortDescending
+                ? query.OrderByDescending(x => x.Price)
+                : query.OrderBy(x => x.Price),
+
+            nameof(Product.GroupId) => sortDescending
+                ? query.OrderByDescending(x => x.GroupId)
+                : query.OrderBy(x => x.GroupId),
+
+            nameof(Product.CategoryId) => sortDescending
+                ? query.OrderByDescending(x => x.CategoryId)
+                : query.OrderBy(x => x.CategoryId),
 
             nameof(Product.UnitId) => sortDescending
                 ? query.OrderByDescending(x => x.UnitId)
@@ -199,6 +246,9 @@ public class ProductsController : ControllerBase
         existing.PurchaseUnitId = product.PurchaseUnitId;
         existing.PurchaseUnitRatio = product.PurchaseUnitRatio;
         existing.MinPurchaseQuantity = product.MinPurchaseQuantity;
+        existing.GroupId = product.GroupId;
+        existing.CategoryId = product.CategoryId;
+        existing.Price = product.Price;
 
         await _db.SaveChangesAsync(cancellationToken);
 
@@ -259,6 +309,26 @@ public class ProductsController : ControllerBase
             && !await _db.Units.AnyAsync(x => x.Id == product.PurchaseUnitId, cancellationToken))
         {
             return $"Единица закупки '{product.PurchaseUnitId}' не найдена.";
+        }
+
+        product.GroupId = string.IsNullOrWhiteSpace(product.GroupId) ? null : product.GroupId;
+        product.CategoryId = string.IsNullOrWhiteSpace(product.CategoryId) ? null : product.CategoryId;
+
+        if (product.Price < 0)
+        {
+            return "Цена не может быть отрицательной.";
+        }
+
+        if (product.GroupId is not null
+            && !await _db.ProductGroups.AnyAsync(x => x.Id == product.GroupId, cancellationToken))
+        {
+            return $"Группа товаров '{product.GroupId}' не найдена.";
+        }
+
+        if (product.CategoryId is not null
+            && !await _db.ProductCategories.AnyAsync(x => x.Id == product.CategoryId, cancellationToken))
+        {
+            return $"Категория товаров '{product.CategoryId}' не найдена.";
         }
 
         return null;

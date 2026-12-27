@@ -19,9 +19,21 @@ public class ApiClient
         string? search = null,
         string? sortBy = null,
         bool sortDescending = false,
-        string? branchId = null)
+        string? branchId = null,
+        IReadOnlyDictionary<string, string?>? filters = null)
     {
         var url = $"{endpoint}/paged?page={page}&pageSize={pageSize}";
+
+        if (filters is not null)
+        {
+            foreach (var (key, value) in filters)
+            {
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    url += $"&{Uri.EscapeDataString(key)}={Uri.EscapeDataString(value)}";
+                }
+            }
+        }
 
         if (!string.IsNullOrWhiteSpace(branchId))
         {
@@ -152,5 +164,94 @@ public class ApiClient
             null);
 
         response.EnsureSuccessStatusCode();
+    }
+
+    public async Task<List<ProductGroupNode>> GetProductGroupTreeAsync()
+    {
+        return await _http.GetFromJsonAsync<List<ProductGroupNode>>("api/productgroups/tree") ?? [];
+    }
+
+    /// <summary>Подробный расчёт рекомендации. Null — расчёт не сохранён.</summary>
+    public async Task<RecommendationCalculationResponse?> GetCalculationAsync(string recommendationId)
+    {
+        var response = await _http.GetAsync($"api/recommendations/{Uri.EscapeDataString(recommendationId)}/calculation");
+
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        await EnsureSuccessAsync(response);
+
+        return await response.Content.ReadFromJsonAsync<RecommendationCalculationResponse>();
+    }
+
+    public async Task<AbcXyzReport> GetAbcXyzReportAsync(AbcXyzRequest request)
+    {
+        var response = await _http.PostAsJsonAsync("api/reports/abc-xyz", request);
+        await EnsureSuccessAsync(response);
+
+        return await response.Content.ReadFromJsonAsync<AbcXyzReport>() ?? new AbcXyzReport();
+    }
+
+    public async Task<SalesAnomalyList> GetAnomaliesAsync(
+        DateTime? from,
+        DateTime? to,
+        string? branchId,
+        string? productId,
+        string? groupId,
+        string? status,
+        int page,
+        int pageSize)
+    {
+        var query = new List<string> { $"page={page}", $"pageSize={pageSize}" };
+
+        void Add(string key, string? value)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                query.Add($"{key}={Uri.EscapeDataString(value)}");
+            }
+        }
+
+        Add("from", from?.ToString("yyyy-MM-dd"));
+        Add("to", to?.ToString("yyyy-MM-dd"));
+        Add("branchId", branchId);
+        Add("productId", productId);
+        Add("groupId", groupId);
+        Add("status", status);
+
+        var response = await _http.GetAsync($"api/reports/anomalies?{string.Join('&', query)}");
+        await EnsureSuccessAsync(response);
+
+        return await response.Content.ReadFromJsonAsync<SalesAnomalyList>() ?? new SalesAnomalyList();
+    }
+
+    public async Task<SalesSeries> GetSalesSeriesAsync(string productId, string branchId, DateTime? from, DateTime? to)
+    {
+        var url = $"api/reports/anomalies/series?productId={Uri.EscapeDataString(productId)}" +
+                  $"&branchId={Uri.EscapeDataString(branchId)}";
+
+        if (from is not null)
+        {
+            url += $"&from={from:yyyy-MM-dd}";
+        }
+
+        if (to is not null)
+        {
+            url += $"&to={to:yyyy-MM-dd}";
+        }
+
+        var response = await _http.GetAsync(url);
+        await EnsureSuccessAsync(response);
+
+        return await response.Content.ReadFromJsonAsync<SalesSeries>() ?? new SalesSeries();
+    }
+
+    /// <summary>Решение по дню продаж: Exclude, Keep или null (вернуть автоматическое выявление).</summary>
+    public async Task MarkAnomalyAsync(SalesAnomalyMarkRequest request)
+    {
+        var response = await _http.PutAsJsonAsync("api/reports/anomalies/mark", request);
+        await EnsureSuccessAsync(response);
     }
 }

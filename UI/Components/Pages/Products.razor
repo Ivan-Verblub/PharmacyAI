@@ -14,6 +14,26 @@
            @bind="search"
            @bind:after="ApplySearchAsync" />
 
+    <div class="d-flex gap-2 align-items-center flex-wrap">
+        <div style="min-width: 240px;">
+            <GroupSelect Groups="groups"
+                         Label=""
+                         IncludeNoGroup="true"
+                         ShowCounts="true"
+                         Value="@filterGroupId"
+                         ValueChanged="OnGroupFilterChangedAsync" />
+        </div>
+
+        <select class="form-select w-auto" value="@filterCategoryId" @onchange="OnCategoryFilterChangedAsync">
+            <option value="">Все категории</option>
+            <option value="-">— Без категории —</option>
+            @foreach (var category in categories)
+            {
+                <option value="@category.Id">@category.Name</option>
+            }
+        </select>
+    </div>
+
 <AuthorizeView Roles="Administrator,Manager">
     <Button Color="ButtonColor.Primary"
             @onclick="OpenCreateAsync">
@@ -57,6 +77,10 @@
     private List<EntityColumn<Product>> productColumns = [];
     private PagedResult<Product> paged = new();
     private List<MeasureUnit> units = [];
+    private List<ProductGroupNode> groups = [];
+    private List<ProductCategory> categories = [];
+    private string filterGroupId = string.Empty;
+    private string filterCategoryId = string.Empty;
     private HashSet<string> SelectedIds = [];
 
     private EntityEditModal<Product> productModal = default!;
@@ -83,16 +107,43 @@
             {
                 Name = nameof(Product.Name),
                 Header = "Название",
-                Width = 4,
+                Width = 3,
                 ValueSelector = product => product.Name,
-                CellTemplate = product => @<span>@product.Name</span>
+                CellTemplate = product => @<span title="@product.Name">@product.Name</span>
+            },
+
+            new EntityColumn<Product>
+            {
+                Name = nameof(Product.GroupId),
+                Header = "Группа",
+                Width = 2,
+                ValueSelector = product => product.GroupId,
+                CellTemplate = product => @<span title="@GetGroupPath(product.GroupId)">@GetGroupName(product.GroupId)</span>
+            },
+
+            new EntityColumn<Product>
+            {
+                Name = nameof(Product.CategoryId),
+                Header = "Категория",
+                Width = 2,
+                ValueSelector = product => product.CategoryId,
+                CellTemplate = product => @<span>@GetCategoryName(product.CategoryId)</span>
+            },
+
+            new EntityColumn<Product>
+            {
+                Name = nameof(Product.Price),
+                Header = "Цена, ₽",
+                Width = 1,
+                ValueSelector = product => product.Price,
+                CellTemplate = product => @<span>@(product.Price > 0 ? product.Price.ToString("N2") : "—")</span>
             },
 
             new EntityColumn<Product>
             {
                 Name = nameof(Product.DeliveryDays),
                 Header = "Доставка, дн.",
-                Width = 2,
+                Width = 1,
                 ValueSelector = product => product.DeliveryDays,
                 CellTemplate = product => @<span>@product.DeliveryDays</span>
             },
@@ -101,7 +152,7 @@
             {
                 Name = nameof(Product.StorageLife),
                 Header = "Срок хранения, дн.",
-                Width = 2,
+                Width = 1,
                 ValueSelector = product => product.StorageLife,
                 CellTemplate = product => @<span>@product.StorageLife</span>
             },
@@ -110,7 +161,7 @@
             {
                 Name = nameof(Product.UnitId),
                 Header = "Ед. изм. / закупки",
-                Width = 2,
+                Width = 1,
                 ValueSelector = product => product.UnitId,
                 CellTemplate = product => @<span>@GetUnitName(product.UnitId)@(product.PurchaseUnitRatio > 1 ? $" / {GetUnitName(product.PurchaseUnitId ?? product.UnitId)} ×{product.PurchaseUnitRatio}" : string.Empty)</span>
             },
@@ -119,7 +170,7 @@
             {
                 Name = nameof(Product.MinPurchaseQuantity),
                 Header = "Мин. закупка",
-                Width = 2,
+                Width = 1,
                 ValueSelector = product => product.MinPurchaseQuantity,
                 CellTemplate = product => @<span>@(product.MinPurchaseQuantity > 0 ? $"{product.MinPurchaseQuantity} {GetUnitName(product.UnitId)}" : "—")</span>
             }
@@ -133,6 +184,8 @@
         try
         {
             units = await Api.GetAll<MeasureUnit>("api/units");
+            groups = await Api.GetProductGroupTreeAsync();
+            categories = await Api.GetAll<ProductCategory>("api/productcategories");
         }
         catch (HttpRequestException ex)
         {
@@ -147,11 +200,68 @@
         return units.FirstOrDefault(x => x.Id == unitId)?.DisplayName ?? "шт.";
     }
 
+    private string GetGroupName(string? groupId) =>
+        groups.FirstOrDefault(x => x.Id == groupId)?.Name ?? "—";
+
+    private string GetGroupPath(string? groupId) =>
+        groups.FirstOrDefault(x => x.Id == groupId)?.Path ?? string.Empty;
+
+    private string GetCategoryName(string? categoryId) =>
+        categories.FirstOrDefault(x => x.Id == categoryId)?.Name ?? "—";
+
+    private async Task OnGroupFilterChangedAsync(string groupId)
+    {
+        filterGroupId = groupId;
+        page = 1;
+
+        await LoadAsync();
+    }
+
+    private async Task OnCategoryFilterChangedAsync(ChangeEventArgs args)
+    {
+        filterCategoryId = args.Value?.ToString() ?? string.Empty;
+        page = 1;
+
+        await LoadAsync();
+    }
+
     private RenderFragment<Product> ProductForm => product => @<div>
         <div class="mb-3">
             <label class="form-label">Название</label>
             <input class="form-control"
                    @bind="product.Name" />
+        </div>
+
+        <div class="row g-3 mb-3">
+            <div class="col-md-5">
+                <GroupSelect Groups="groups"
+                             EmptyText="Без группы"
+                             Value="@(product.GroupId ?? string.Empty)"
+                             ValueChanged="value => product.GroupId = string.IsNullOrWhiteSpace(value) ? null : value" />
+            </div>
+
+            <div class="col-md-4">
+                <label class="form-label">Категория</label>
+                <select class="form-select"
+                        value="@(product.CategoryId ?? string.Empty)"
+                        @onchange="args => product.CategoryId = string.IsNullOrWhiteSpace(args.Value?.ToString()) ? null : args.Value!.ToString()">
+                    <option value="">Без категории</option>
+                    @foreach (var category in categories)
+                    {
+                        <option value="@category.Id">@category.Name</option>
+                    }
+                </select>
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label">Цена, ₽</label>
+                <input class="form-control"
+                       type="number"
+                       min="0"
+                       step="0.01"
+                       @bind="product.Price" />
+                <div class="form-text">Для ABC по выручке.</div>
+            </div>
         </div>
 
         <div class="mb-3">
@@ -226,7 +336,12 @@
                 pageSize,
                 appliedSearch,
                 sortColumn?.Name,
-                !sortAscending);
+                !sortAscending,
+                filters: new Dictionary<string, string?>
+                {
+                    ["groupId"] = filterGroupId,
+                    ["categoryId"] = filterCategoryId
+                });
 
             SelectedIds = [];
             errorMessage = null;
@@ -289,7 +404,10 @@
             UnitId = product.UnitId,
             PurchaseUnitId = product.PurchaseUnitId,
             PurchaseUnitRatio = product.PurchaseUnitRatio,
-            MinPurchaseQuantity = product.MinPurchaseQuantity
+            MinPurchaseQuantity = product.MinPurchaseQuantity,
+            GroupId = product.GroupId,
+            CategoryId = product.CategoryId,
+            Price = product.Price
         };
 
         await productModal.ShowAsync(editingProduct);
@@ -310,6 +428,11 @@
         if (product.MinPurchaseQuantity < 0)
         {
             throw new InvalidOperationException("Минимальная закупка не может быть отрицательной.");
+        }
+
+        if (product.Price < 0)
+        {
+            throw new InvalidOperationException("Цена не может быть отрицательной.");
         }
 
         if (string.IsNullOrWhiteSpace(product.Id))

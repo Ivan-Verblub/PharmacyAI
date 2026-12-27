@@ -63,6 +63,8 @@ public class RecommendationsController : ControllerBase
         [FromQuery] string? sortBy = null,
         [FromQuery] bool sortDescending = false,
         [FromQuery] string? branchId = null,
+        [FromQuery] string? groupId = null,
+        [FromQuery] string? categoryId = null,
         CancellationToken cancellationToken = default)
     {
         (page, pageSize) = QueryHelpers.NormalizePaging(page, pageSize);
@@ -73,7 +75,7 @@ public class RecommendationsController : ControllerBase
             CacheKeys.Recommendations,
             page,
             pageSize,
-            $"{productId}|branch={branchId}",
+            $"{productId}|branch={branchId}|group={groupId}|category={categoryId}",
             sortBy,
             sortDescending);
 
@@ -92,6 +94,20 @@ public class RecommendationsController : ControllerBase
         if (!string.IsNullOrWhiteSpace(branchId))
         {
             query = query.Where(x => x.BranchId == branchId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(groupId))
+        {
+            var groups = await _db.ProductGroups.AsNoTracking().ToListAsync(cancellationToken);
+            var groupIds = ProductGroupTree.WithDescendants(groups, groupId).ToList();
+
+            query = query.Where(r => _db.Products.Any(p =>
+                p.Id == r.ProductId && p.GroupId != null && groupIds.Contains(p.GroupId)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(categoryId))
+        {
+            query = query.Where(r => _db.Products.Any(p => p.Id == r.ProductId && p.CategoryId == categoryId));
         }
 
         var totalCount = await query.CountAsync(cancellationToken);
@@ -224,6 +240,26 @@ public class RecommendationsController : ControllerBase
             return BadRequest(validationError);
         }
 
+        // Ручное изменение количества фиксируется последним шагом расчёта.
+        if (existing.Calculation is not null && existing.Quantity != recommendation.Quantity)
+        {
+            var calculation = System.Text.Json.JsonSerializer.Deserialize<RecommendationCalculation>(
+                System.Text.Json.JsonSerializer.Serialize(existing.Calculation))!;
+
+            calculation.Steps.RemoveAll(x => x.Code == "manual");
+            calculation.Steps.Add(new CalculationStep
+            {
+                Code = "manual",
+                Title = "Изменено пользователем",
+                Formula = "Q = значение, введённое вручную",
+                Substitution = $"{existing.Quantity} → {recommendation.Quantity}",
+                Result = $"{recommendation.Quantity} {calculation.UnitName}",
+                Note = $"Изменил {User.Identity?.Name} {DateTime.UtcNow:dd.MM.yyyy HH:mm} (UTC)."
+            });
+            calculation.FinalQuantity = recommendation.Quantity;
+            existing.Calculation = calculation;
+        }
+
         existing.Date = recommendation.Date;
         existing.ProductId = recommendation.ProductId;
         existing.BranchId = recommendation.BranchId;
@@ -341,6 +377,45 @@ public class RecommendationsController : ControllerBase
         return Ok(summary);
     }
 
+    /// <summary>
+    /// Пошаговый расчёт рекомендации с формулами. Доступность для наблюдателей
+    /// определяется настройкой организации «Показывать расчёт».
+    /// </summary>
+    [HttpGet("{id}/calculation")]
+    public async Task<ActionResult<RecommendationCalculationResponse>> GetCalculation(
+        string id,
+        CancellationToken cancellationToken)
+    {
+        var settings = await _settingsStore.LoadAsync(cancellationToken);
+
+        if (!CanViewCalculation(settings.Analysis))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, "Просмотр расчёта доступен администраторам и менеджерам организации.");
+        }
+
+        var recommendation = await _db.Recommendations
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+
+        if (recommendation is null)
+        {
+            return NotFound();
+        }
+
+        return Ok(new RecommendationCalculationResponse
+        {
+            RecommendationId = recommendation.Id,
+            Quantity = recommendation.Quantity,
+            Reason = recommendation.Reason,
+            Calculation = recommendation.Calculation
+        });
+    }
+
+    private bool CanViewCalculation(AnalysisSettings settings) =>
+        settings.CalculationVisibility != CalculationVisibilityModes.Editors
+        || User.IsInRole(UserRoles.Administrator)
+        || User.IsInRole(UserRoles.Manager);
+
     [HttpPost("analysis")]
     [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<IActionResult> Analyze(
@@ -363,7 +438,7 @@ public class RecommendationsController : ControllerBase
         var settings = await _settingsStore.LoadAsync(cancellationToken);
 
         var prompt = await _recommendationPreparationService
-            .BuildPromptAsync(request, settings.Analysis, cancellationToken);
+            .BuildPromptAsync(request, settings.Analysis, settings.Anomalies, cancellationToken);
 
         var progress = new Progress<int>();
 

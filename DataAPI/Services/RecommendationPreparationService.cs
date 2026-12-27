@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json.Serialization;
 using DataAPI.Infrastructure;
 using DataAPI.Models;
 using Microsoft.EntityFrameworkCore;
@@ -47,7 +49,12 @@ public record ProductForecastContext(
     int MinPurchaseQuantity,
     bool MinPurchaseApplied,
     int PrecalculatedQuantity,
-    string Reason);
+    string Reason,
+    string GroupPath = "",
+    string CategoryName = "",
+    int AnomalyDays = 0,
+    int AnomalyExcludedQuantity = 0,
+    [property: JsonIgnore] RecommendationCalculation? Calculation = null);
 
 public record RecommendationPrompt(
     DateTime GeneratedAt,
@@ -59,11 +66,14 @@ public record RecommendationPrompt(
     string PurchasePeriod,
     double ServiceLevelZ,
     IReadOnlyList<string> BranchIds,
-    IReadOnlyList<ProductForecastContext> Products);
+    IReadOnlyList<ProductForecastContext> Products,
+    IReadOnlyList<string>? ProductScope = null);
 
 public class RecommendationPreparationService
 {
     private const int MaxHistoryDays = 3 * 366;
+
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
 
     private readonly PharmacyDbContext _db;
 
@@ -72,9 +82,16 @@ public class RecommendationPreparationService
         _db = db;
     }
 
+    public Task<RecommendationPrompt> BuildPromptAsync(
+        RecommendationAnalysisRequest request,
+        AnalysisSettings settings,
+        CancellationToken cancellationToken = default) =>
+        BuildPromptAsync(request, settings, new AnomalySettings(), cancellationToken);
+
     public async Task<RecommendationPrompt> BuildPromptAsync(
         RecommendationAnalysisRequest request,
         AnalysisSettings settings,
+        AnomalySettings anomalySettings,
         CancellationToken cancellationToken = default)
     {
         var today = DateTime.UtcNow.Date;
@@ -117,10 +134,40 @@ public class RecommendationPreparationService
         var daysUntilStart = Math.Max(0, (purchaseFrom - today).Days);
         var serviceLevelZ = settings.ServiceLevelZ > 0 ? settings.ServiceLevelZ : 1.65;
 
-        var products = await _db.Products
-            .AsNoTracking()
+        var groups = await _db.ProductGroups.AsNoTracking().ToListAsync(cancellationToken);
+        var groupPaths = ProductGroupTree.Flatten(groups).ToDictionary(x => x.Id, x => x.Path);
+
+        var categories = await _db.ProductCategories.AsNoTracking()
+            .ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
+
+        var productQuery = _db.Products.AsNoTracking();
+        List<string>? productScope = null;
+
+        // Отбор по группам (вместе с подгруппами) и категориям.
+        if (request.GroupIds.Count > 0)
+        {
+            var groupIds = request.GroupIds
+                .SelectMany(id => ProductGroupTree.WithDescendants(groups, id))
+                .ToHashSet()
+                .ToList();
+
+            productQuery = productQuery.Where(x => x.GroupId != null && groupIds.Contains(x.GroupId));
+        }
+
+        if (request.CategoryIds.Count > 0)
+        {
+            var categoryIds = request.CategoryIds.ToList();
+            productQuery = productQuery.Where(x => x.CategoryId != null && categoryIds.Contains(x.CategoryId));
+        }
+
+        var products = await productQuery
             .OrderBy(x => x.Name)
             .ToListAsync(cancellationToken);
+
+        if (request.GroupIds.Count > 0 || request.CategoryIds.Count > 0)
+        {
+            productScope = products.Select(x => x.Id).ToList();
+        }
 
         var units = await _db.Units
             .AsNoTracking()
@@ -156,6 +203,19 @@ public class RecommendationPreparationService
             .Where(x => branchIds.Contains(x.BranchId))
             .ToListAsync(cancellationToken);
 
+        // Ручные решения по аномальным продажам за период анализа.
+        var marks = await _db.SalesAnomalyMarks
+            .AsNoTracking()
+            .Where(x => x.Date >= analysisFrom && x.Date < analysisToExclusive)
+            .Where(x => branchIds.Contains(x.BranchId))
+            .ToListAsync(cancellationToken);
+
+        var marksByKey = marks
+            .GroupBy(x => (x.ProductId, x.BranchId))
+            .ToDictionary(
+                x => x.Key,
+                x => (IReadOnlyDictionary<DateTime, string>)x.ToDictionary(y => y.Date.Date, y => y.Decision));
+
         var flowsByKey = flows
             .Where(x => branchIds.Contains(NormalizeBranch(x.BranchId)))
             .GroupBy(x => (x.ProductId, BranchId: NormalizeBranch(x.BranchId)))
@@ -177,6 +237,10 @@ public class RecommendationPreparationService
                     units,
                     flowsByKey.GetValueOrDefault((product.Id, branch.Id)) ?? [],
                     stocksByKey.GetValueOrDefault((product.Id, branch.Id)) ?? [],
+                    marksByKey.GetValueOrDefault((product.Id, branch.Id)),
+                    anomalySettings,
+                    product.GroupId is not null ? groupPaths.GetValueOrDefault(product.GroupId, string.Empty) : string.Empty,
+                    product.CategoryId is not null ? categories.GetValueOrDefault(product.CategoryId, string.Empty) : string.Empty,
                     today,
                     analysisFrom,
                     analysisTo,
@@ -205,7 +269,8 @@ public class RecommendationPreparationService
                 : request.PurchasePeriod,
             serviceLevelZ,
             branchIds,
-            contexts);
+            contexts,
+            productScope);
     }
 
     private static ProductForecastContext? BuildContext(
@@ -214,6 +279,10 @@ public class RecommendationPreparationService
         IReadOnlyDictionary<string, Unit> units,
         IReadOnlyList<Flow> productFlows,
         IReadOnlyList<Stock> productStocks,
+        IReadOnlyDictionary<DateTime, string>? anomalyDecisions,
+        AnomalySettings anomalySettings,
+        string groupPath,
+        string categoryName,
         DateTime today,
         DateTime analysisFrom,
         DateTime analysisTo,
@@ -228,24 +297,30 @@ public class RecommendationPreparationService
             ? analysisFrom
             : Max(analysisFrom, productFlows.Min(x => x.Date.Date));
 
-        var dailyDemand = new SortedDictionary<DateTime, int>();
+        var rawDemand = new SortedDictionary<DateTime, int>();
 
         for (var day = effectiveFrom; day <= analysisTo; day = day.AddDays(1))
         {
-            dailyDemand[day] = 0;
+            rawDemand[day] = 0;
         }
 
         foreach (var flow in productFlows)
         {
             var day = flow.Date.Date;
 
-            if (dailyDemand.ContainsKey(day))
+            if (rawDemand.ContainsKey(day))
             {
-                dailyDemand[day] += Math.Max(0, flow.QuantityOutcome);
+                rawDemand[day] += Math.Max(0, flow.QuantityOutcome);
             }
         }
 
+        // Аномальные продажи заменяются до расчёта статистики,
+        // чтобы разовый всплеск не переносился в прогноз и страховой запас.
+        var anomalies = SalesAnomalyDetector.Analyze(rawDemand, anomalySettings, anomalyDecisions);
+        var dailyDemand = anomalies.Corrected;
+
         var historyDays = dailyDemand.Count;
+        var rawTotalDemand = rawDemand.Values.Sum();
         var totalDemand = dailyDemand.Values.Sum();
         var activeDemandDays = dailyDemand.Values.Count(x => x > 0);
 
@@ -325,8 +400,10 @@ public class RecommendationPreparationService
             ? Math.Max(demandStdDev, demandStdDev * peakUplift)
             : demandStdDev;
 
+        var deliveryDaysForSafety = Math.Max(1, product.DeliveryDays);
+
         var safetyStock = (int)Math.Ceiling(
-            serviceLevelZ * seasonalStdDev * Math.Sqrt(Math.Max(1, product.DeliveryDays)));
+            serviceLevelZ * seasonalStdDev * Math.Sqrt(deliveryDaysForSafety));
 
         var leadTimeDemand = (int)Math.Ceiling(forecastDailyDemand * product.DeliveryDays);
         var reorderPoint = leadTimeDemand + safetyStock;
@@ -337,17 +414,22 @@ public class RecommendationPreparationService
         var stockAtStart = Math.Max(0, projectedStock);
 
         var targetStock = forecastDemandOnHorizon + safetyStock;
-        var calculatedQuantity = Math.Max(0, targetStock - stockAtStart);
+        var needQuantity = Math.Max(0, targetStock - stockAtStart);
+        var calculatedQuantity = needQuantity;
 
         // Ограничение по сроку годности: не закупать больше, чем успеем продать.
-        if (product.StorageLife > 0 && forecastDailyDemand > 0)
+        var storageLimitApplicable = product.StorageLife > 0 && forecastDailyDemand > 0;
+        var maxStockByStorageLife = 0;
+        var storageLimit = 0;
+
+        if (storageLimitApplicable)
         {
-            var maxStockByStorageLife = (int)Math.Ceiling(
+            maxStockByStorageLife = (int)Math.Ceiling(
                 forecastDailyDemand * product.StorageLife);
 
-            calculatedQuantity = Math.Min(
-                calculatedQuantity,
-                Math.Max(0, maxStockByStorageLife - stockAtStart));
+            storageLimit = Math.Max(0, maxStockByStorageLife - stockAtStart);
+
+            calculatedQuantity = Math.Min(calculatedQuantity, storageLimit);
         }
 
         var needPurchase = calculatedQuantity > 0;
@@ -355,10 +437,10 @@ public class RecommendationPreparationService
         // Безусловный минимум закупки.
         var minPurchase = Math.Max(0, product.MinPurchaseQuantity);
         var minApplied = minPurchase > calculatedQuantity;
-        var finalQuantity = Math.Max(calculatedQuantity, minPurchase);
+        var withMinimum = Math.Max(calculatedQuantity, minPurchase);
 
         var ratio = Math.Max(1, product.PurchaseUnitRatio);
-        finalQuantity = RoundUpToRatio(finalQuantity, ratio);
+        var finalQuantity = RoundUpToRatio(withMinimum, ratio);
 
         if (finalQuantity <= 0)
         {
@@ -369,6 +451,228 @@ public class RecommendationPreparationService
         var purchaseUnitName = string.IsNullOrWhiteSpace(product.PurchaseUnitId)
             ? unitName
             : GetUnitName(units, product.PurchaseUnitId, unitName);
+
+        // Пошаговая запись расчёта для пользователя.
+        var u = unitName;
+        var calculation = new RecommendationCalculation
+        {
+            ProductName = product.Name,
+            BranchName = string.IsNullOrWhiteSpace(branch.Name) ? branch.Id : branch.Name,
+            UnitName = unitName,
+            GroupPath = groupPath,
+            CategoryName = categoryName,
+            AnalysisFrom = effectiveFrom,
+            AnalysisTo = analysisTo,
+            PurchaseFrom = purchaseFrom,
+            PurchaseTo = purchaseEnd.AddDays(-1),
+            CalculatedTotal = finalQuantity,
+            FinalQuantity = finalQuantity,
+            Anomalies = anomalies.Applied
+                .Select(x => new CalculationAnomaly
+                {
+                    Date = x.Date,
+                    Quantity = x.Quantity,
+                    Replacement = x.Replacement,
+                    Manual = x.Decision is not null
+                })
+                .ToList(),
+            Inputs =
+            [
+                new() { Title = "Период анализа истории", Symbol = "N", Value = $"{effectiveFrom:dd.MM.yyyy}–{analysisTo:dd.MM.yyyy}, {historyDays} дн." },
+                new() { Title = "Период закупки", Symbol = "H", Value = $"{purchaseFrom:dd.MM.yyyy}–{purchaseEnd.AddDays(-1):dd.MM.yyyy}, {horizonDays} дн." },
+                new() { Title = "Дней до начала периода закупки", Symbol = "t₀", Value = $"{daysUntilStart}" },
+                new() { Title = "Продажи за период анализа (факт)", Symbol = "ΣDфакт", Value = $"{rawTotalDemand} {u}" },
+                new() { Title = "Дней с продажами", Symbol = "Nпрод", Value = $"{activeDemandDays} дн." },
+                new() { Title = "Остаток / резерв / в пути", Symbol = "Q / R / T", Value = $"{quantity} / {reserve} / {transit} {u}" },
+                new() { Title = "Срок поставки", Symbol = "L", Value = $"{product.DeliveryDays} дн." },
+                new() { Title = "Срок годности", Symbol = "Tг", Value = product.StorageLife > 0 ? $"{product.StorageLife} дн." : "не задан" },
+                new() { Title = "Коэффициент уровня сервиса", Symbol = "Z", Value = F(serviceLevelZ) },
+                new() { Title = "Обязательный минимум закупки", Symbol = "Qmin", Value = minPurchase > 0 ? $"{minPurchase} {u}" : "нет" },
+                new() { Title = "Кратность единицы закупки", Symbol = "k", Value = ratio > 1 ? $"{ratio} {u} в 1 {purchaseUnitName}" : "1" }
+            ]
+        };
+
+        var steps = calculation.Steps;
+
+        if (anomalies.AppliedDays > 0)
+        {
+            steps.Add(new CalculationStep
+            {
+                Code = "anomalies",
+                Title = "Исключение аномальных продаж",
+                Formula = anomalies.StatisticsAvailable
+                    ? "U = max(Me + p × 1,4826 × MAD; Me × m); D′ = " +
+                      (anomalySettings.Treatment == AnomalyTreatments.Median ? "Me" : "⌊U⌋") + ", если D > U или день отмечен вручную"
+                    : "D′ = Me для дней, отмеченных вручную",
+                Substitution = anomalies.StatisticsAvailable
+                    ? $"Me = {F(anomalies.Median)}; 1,4826 × MAD = {F(anomalies.Scale)}; p = {F(anomalySettings.Threshold)}; m = {F(anomalySettings.MinRatio)} → U = {F(anomalies.UpperBound)}"
+                    : $"Me = {F(anomalies.Median)}",
+                Result = $"заменено дней: {anomalies.AppliedDays}, исключено {anomalies.ExcludedQuantity} {u}; ΣD = {rawTotalDemand} − {anomalies.ExcludedQuantity} = {totalDemand} {u}",
+                Note = "Me — медиана продаж в дни с продажами, MAD — медиана абсолютных отклонений от неё."
+            });
+        }
+
+        steps.Add(new CalculationStep
+        {
+            Code = "average",
+            Title = "Средний дневной спрос",
+            Formula = "d̄ = ΣD / N",
+            Substitution = $"{totalDemand} / {historyDays}",
+            Result = $"{F(averageDailyDemand)} {u}/день",
+            Note = "Дни без продаж учитываются как нулевые."
+        });
+
+        steps.Add(new CalculationStep
+        {
+            Code = "stddev",
+            Title = "Разброс дневного спроса",
+            Formula = "σ = √(Σ(Dᵢ − d̄)² / (N − 1))",
+            Substitution = $"по {historyDays} дням, d̄ = {F(averageDailyDemand)}",
+            Result = $"{F(demandStdDev)} {u}"
+        });
+
+        steps.Add(new CalculationStep
+        {
+            Code = "trend",
+            Title = "Тренд спроса",
+            Formula = "b = Σ(xᵢ − x̄)(Dᵢ − d̄) / Σ(xᵢ − x̄)²",
+            Substitution = "линейная регрессия по дням периода анализа",
+            Result = $"{F(trendPerDay, 4)} {u}/день за день",
+            Note = $"Смещение прогноза ограничено ±d̄ = ±{F(averageDailyDemand)}."
+        });
+
+        steps.Add(new CalculationStep
+        {
+            Code = "seasonality",
+            Title = "Сезонность",
+            Formula = "Kдн = d̄(день недели) / d̄(все дни недели); Kмес = d̄(месяц) / d̄(все месяцы); 0,25 ≤ K ≤ 3",
+            Substitution = $"средние за период закупки: Kдн = {F(weekdaySeasonalIndex)}, Kмес = {F(monthSeasonalIndex)}",
+            Result = applyPeakUplift
+                ? $"пиковый коэффициент Kпик = {F(peakUplift)} (дней пиков: {recentPeakDays}, порог 1,5 × d̄ = {F(peakThreshold)})"
+                : hasSeasonality
+                    ? $"пики спроса есть (дней: {recentPeakDays}), Kпик = {F(peakUplift)} учитывается только в страховом запасе"
+                    : "выраженных пиков спроса нет",
+            Note = "Пиковый коэффициент применяется к прогнозу только при горизонте до 14 дней."
+        });
+
+        var forecastFormula = "F = Σₜ max(0; d̄ + огр(b × t)) × Kдн(t) × Kмес(t)" + (applyPeakUplift ? " × Kпик" : string.Empty);
+
+        if (daysUntilStart > 0)
+        {
+            steps.Add(new CalculationStep
+            {
+                Code = "untilStart",
+                Title = "Прогноз продаж до начала периода закупки",
+                Formula = forecastFormula.Replace("F =", "F₀ =") + ", t — дни от сегодня до начала закупки",
+                Substitution = $"сумма по {daysUntilStart} дн.",
+                Result = $"⌈{F(demandUntilStartRaw)}⌉ = {forecastDemandUntilStart} {u}"
+            });
+        }
+
+        steps.Add(new CalculationStep
+        {
+            Code = "forecast",
+            Title = "Прогноз спроса на период закупки",
+            Formula = forecastFormula + ", t — дни периода закупки",
+            Substitution = $"сумма по {horizonDays} дн.: d̄ = {F(averageDailyDemand)}, b = {F(trendPerDay, 4)}, Kдн ≈ {F(weekdaySeasonalIndex)}, Kмес ≈ {F(monthSeasonalIndex)}",
+            Result = $"⌈{F(demandHorizonRaw)}⌉ = {forecastDemandOnHorizon} {u}; в среднем f = F / H = {F(forecastDailyDemand)} {u}/день"
+        });
+
+        steps.Add(new CalculationStep
+        {
+            Code = "available",
+            Title = "Доступный запас",
+            Formula = "S = Q − R + T",
+            Substitution = $"{quantity} − {reserve} + {transit}",
+            Result = $"{availableStock} {u}"
+        });
+
+        steps.Add(new CalculationStep
+        {
+            Code = "stockAtStart",
+            Title = "Ожидаемый запас к началу периода закупки",
+            Formula = "S₀ = max(0; S − F₀)",
+            Substitution = $"max(0; {availableStock} − {forecastDemandUntilStart})",
+            Result = $"{stockAtStart} {u}",
+            Note = projectedStock < 0 ? $"До начала периода ожидается дефицит {-projectedStock} {u}; упущенный спрос не восполняется." : string.Empty
+        });
+
+        steps.Add(new CalculationStep
+        {
+            Code = "safety",
+            Title = "Страховой запас",
+            Formula = hasSeasonality ? "SS = ⌈Z × σ × Kпик × √max(1; L)⌉" : "SS = ⌈Z × σ × √max(1; L)⌉",
+            Substitution = hasSeasonality
+                ? $"⌈{F(serviceLevelZ)} × {F(demandStdDev)} × {F(Math.Max(1, peakUplift))} × √{deliveryDaysForSafety}⌉"
+                : $"⌈{F(serviceLevelZ)} × {F(demandStdDev)} × √{deliveryDaysForSafety}⌉",
+            Result = $"{safetyStock} {u}"
+        });
+
+        steps.Add(new CalculationStep
+        {
+            Code = "reorderPoint",
+            Title = "Точка заказа (справочно)",
+            Formula = "ROP = ⌈f × L⌉ + SS",
+            Substitution = $"⌈{F(forecastDailyDemand)} × {product.DeliveryDays}⌉ + {safetyStock}",
+            Result = $"{reorderPoint} {u}",
+            Note = "Уровень запаса, при котором нужно размещать заказ с учётом срока поставки.",
+            Applied = false
+        });
+
+        steps.Add(new CalculationStep
+        {
+            Code = "need",
+            Title = "Потребность к закупке",
+            Formula = "Qп = max(0; F + SS − S₀)",
+            Substitution = $"max(0; {forecastDemandOnHorizon} + {safetyStock} − {stockAtStart})",
+            Result = $"{needQuantity} {u}"
+        });
+
+        if (storageLimitApplicable)
+        {
+            steps.Add(new CalculationStep
+            {
+                Code = "storageLife",
+                Title = "Ограничение сроком годности",
+                Formula = "Qг = max(0; ⌈f × Tг⌉ − S₀); Qр = min(Qп; Qг)",
+                Substitution = $"max(0; ⌈{F(forecastDailyDemand)} × {product.StorageLife}⌉ − {stockAtStart}) = {storageLimit}; min({needQuantity}; {storageLimit})",
+                Result = $"{calculatedQuantity} {u}",
+                Applied = storageLimit < needQuantity,
+                Note = storageLimit < needQuantity ? "Ограничение сработало: больше товара не успеет продаться до окончания срока годности." : "Ограничение не повлияло на результат."
+            });
+        }
+
+        if (minPurchase > 0)
+        {
+            steps.Add(new CalculationStep
+            {
+                Code = "minimum",
+                Title = "Обязательный минимум закупки",
+                Formula = "Qм = max(Qр; Qmin)",
+                Substitution = $"max({calculatedQuantity}; {minPurchase})",
+                Result = $"{withMinimum} {u}",
+                Applied = minApplied
+            });
+        }
+
+        if (ratio > 1)
+        {
+            steps.Add(new CalculationStep
+            {
+                Code = "rounding",
+                Title = "Округление до единицы закупки",
+                Formula = "Q = ⌈Qм / k⌉ × k",
+                Substitution = $"⌈{withMinimum} / {ratio}⌉ × {ratio}",
+                Result = $"{finalQuantity} {u} = {finalQuantity / ratio} {purchaseUnitName}",
+                Applied = finalQuantity != withMinimum
+            });
+        }
+
+        if (anomalies.AppliedDays > 0)
+        {
+            calculation.Notes.Add(
+                $"Из истории исключены аномальные продажи: {anomalies.AppliedDays} дн., {anomalies.ExcludedQuantity} {u}");
+        }
 
         return new ProductForecastContext(
             product.Id,
@@ -413,8 +717,16 @@ public class RecommendationPreparationService
             minPurchase,
             minApplied,
             finalQuantity,
-            string.Empty);
+            string.Empty,
+            groupPath,
+            categoryName,
+            anomalies.AppliedDays,
+            anomalies.ExcludedQuantity,
+            calculation);
     }
+
+    private static string F(double value, int digits = 2) =>
+        Math.Round(value, digits).ToString("0.####", Ru);
 
     public static int RoundUpToRatio(int quantity, int ratio)
     {
@@ -447,6 +759,12 @@ public class RecommendationPreparationService
             parts.Add("Расчётной потребности на выбранный период нет.");
         }
 
+        if (context.AnomalyDays > 0)
+        {
+            parts.Add(
+                $"Из истории исключены аномальные продажи ({context.AnomalyDays} дн., {context.AnomalyExcludedQuantity} {unit}).");
+        }
+
         if (context.MinPurchaseApplied)
         {
             parts.Add($"Применён обязательный минимум закупки {context.MinPurchaseQuantity} {unit}.");
@@ -472,6 +790,25 @@ public class RecommendationPreparationService
         var recommendations = contexts.Select(context =>
         {
             var ratio = Math.Max(1, context.PurchaseUnitRatio);
+            var calculation = context.Calculation;
+
+            if (calculation is not null)
+            {
+                calculation.FinalQuantity = context.PrecalculatedQuantity;
+
+                if (calculation.CalculatedTotal != context.PrecalculatedQuantity)
+                {
+                    calculation.Steps.Add(new CalculationStep
+                    {
+                        Code = "ai",
+                        Title = "Корректировка ИИ-моделью",
+                        Formula = "Q = кратно k, Qmin ≤ Q ≤ Qрасч",
+                        Substitution = $"модель предложила {context.PrecalculatedQuantity}; допустимо {Math.Min(context.MinPurchaseQuantity, calculation.CalculatedTotal)}–{calculation.CalculatedTotal}",
+                        Result = $"{context.PrecalculatedQuantity} {context.UnitName}",
+                        Note = "ИИ-модель может только уменьшить расчётное количество, но не ниже обязательного минимума."
+                    });
+                }
+            }
 
             return new Recommendation
             {
@@ -488,7 +825,8 @@ public class RecommendationPreparationService
                 AnalysisTo = prompt.AnalysisTo,
                 PurchaseFrom = prompt.PurchaseFrom,
                 PurchaseTo = prompt.PurchaseTo,
-                PurchasePeriod = prompt.PurchasePeriod
+                PurchasePeriod = prompt.PurchasePeriod,
+                Calculation = calculation
             };
         }).ToList();
 
@@ -496,9 +834,16 @@ public class RecommendationPreparationService
         // при ошибке остаются прежние рекомендации.
         await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
 
-        await _db.Recommendations
-            .Where(x => branchIds.Contains(x.BranchId))
-            .ExecuteDeleteAsync(cancellationToken);
+        var replaced = _db.Recommendations.Where(x => branchIds.Contains(x.BranchId));
+
+        // При отборе по группам или категориям заменяются только рекомендации отобранных товаров.
+        if (prompt.ProductScope is not null)
+        {
+            var productIds = prompt.ProductScope.ToList();
+            replaced = replaced.Where(x => productIds.Contains(x.ProductId));
+        }
+
+        await replaced.ExecuteDeleteAsync(cancellationToken);
 
         _db.Recommendations.AddRange(recommendations);
         await _db.SaveChangesAsync(cancellationToken);

@@ -208,7 +208,45 @@ public class DatabaseInitializer
             ("unit_id", $"text NOT NULL DEFAULT '{Unit.DefaultId}'"),
             ("purchase_unit_id", "text NULL"),
             ("purchase_unit_ratio", "integer NOT NULL DEFAULT 1"),
-            ("min_purchase_quantity", "integer NOT NULL DEFAULT 0")
+            ("min_purchase_quantity", "integer NOT NULL DEFAULT 0"),
+            ("group_id", "text NULL"),
+            ("category_id", "text NULL"),
+            ("price", "numeric(18,2) NOT NULL DEFAULT 0")
+        ]),
+
+        // Иерархия групп товаров (parent_id ссылается на группу той же организации).
+        new("product_groups",
+        [
+            ("id", "text NOT NULL"),
+            ("code", "text NOT NULL DEFAULT ''"),
+            ("name", "text NOT NULL DEFAULT ''"),
+            ("parent_id", "text NULL"),
+            ("sort_order", "integer NOT NULL DEFAULT 0")
+        ]),
+
+        new("product_categories",
+        [
+            ("id", "text NOT NULL"),
+            ("code", "text NOT NULL DEFAULT ''"),
+            ("name", "text NOT NULL DEFAULT ''"),
+            ("description", "text NOT NULL DEFAULT ''")
+        ]),
+
+        // Ручные решения по аномальным продажам (id = «товар|филиал|дата»).
+        new("sales_anomaly_marks",
+        [
+            ("id", "text NOT NULL"),
+            ("product_id", "text NOT NULL"),
+            ("branch_id", $"text NOT NULL DEFAULT '{Branch.DefaultId}'"),
+            ("date", "timestamp without time zone NOT NULL"),
+            ("decision", "text NOT NULL DEFAULT 'Exclude'"),
+            ("comment", "text NOT NULL DEFAULT ''"),
+            ("created_by", "text NOT NULL DEFAULT ''"),
+            ("created_at", $"timestamp without time zone NOT NULL DEFAULT {UtcNow}")
+        ],
+        Constraints:
+        [
+            "CONSTRAINT ck_sales_anomaly_marks_decision CHECK (decision IN ('Exclude', 'Keep'))"
         ]),
 
         new("flows",
@@ -248,7 +286,8 @@ public class DatabaseInitializer
             ("analysis_to", "timestamp without time zone NULL"),
             ("purchase_from", "timestamp without time zone NULL"),
             ("purchase_to", "timestamp without time zone NULL"),
-            ("purchase_period", "text NOT NULL DEFAULT ''")
+            ("purchase_period", "text NOT NULL DEFAULT ''"),
+            ("calculation", "jsonb NULL")
         ])
     ];
 
@@ -289,6 +328,17 @@ public class DatabaseInitializer
         new("ix_products_org_name", "products", "(organization_id, name)"),
         new("ix_products_org_unit", "products", "(organization_id, unit_id)"),
         new("ix_products_org_purchase_unit", "products", "(organization_id, purchase_unit_id) WHERE purchase_unit_id IS NOT NULL"),
+        new("ix_products_org_group", "products", "(organization_id, group_id) WHERE group_id IS NOT NULL"),
+        new("ix_products_org_category", "products", "(organization_id, category_id) WHERE category_id IS NOT NULL"),
+
+        // Группы и категории товаров.
+        new("ix_product_groups_org_parent", "product_groups", "(organization_id, parent_id, sort_order, name)"),
+        new("ix_product_groups_org_name", "product_groups", "(organization_id, name)"),
+        new("ix_product_categories_org_name", "product_categories", "(organization_id, name)"),
+
+        // Решения по аномальным продажам: один день товара в филиале — одно решение.
+        new("ux_sales_anomaly_marks_org_product_branch_date", "sales_anomaly_marks", "(organization_id, product_id, branch_id, date)", Unique: true),
+        new("ix_sales_anomaly_marks_org_date", "sales_anomaly_marks", "(organization_id, date)"),
 
         // Движения: история по товару/филиалу за период и постраничный список.
         new("ix_flows_org_product_branch_date", "flows", "(organization_id, product_id, branch_id, date)"),

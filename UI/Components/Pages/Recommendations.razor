@@ -22,6 +22,24 @@
                           Value="@selectedBranchId"
                           ValueChanged="OnBranchSelectedAsync" />
         </div>
+
+        <div style="min-width: 240px;">
+            <GroupSelect Groups="groups"
+                         IncludeNoGroup="true"
+                         Value="@selectedGroupId"
+                         ValueChanged="OnGroupSelectedAsync" />
+        </div>
+
+        <div style="min-width: 200px;">
+            <label class="form-label">Категория</label>
+            <select class="form-select" value="@selectedCategoryId" @onchange="OnCategorySelectedAsync">
+                <option value="">Все категории</option>
+                @foreach (var category in categories)
+                {
+                    <option value="@category.Id">@category.Name</option>
+                }
+            </select>
+        </div>
     </div>
 
 <AuthorizeView Roles="Administrator,Manager">
@@ -63,6 +81,8 @@
                  FormTemplate="RecommendationForm"
                  OnSave="SaveRecommendationAsync" />
 
+<CalculationModal @ref="calculationModal" />
+
 @code {
     private List<EntityColumn<Recommendation>> recommendationColumns = [];
     private PagedResult<Recommendation> paged = new();
@@ -71,6 +91,16 @@
     private List<Branch> branches = [];
     private List<MeasureUnit> units = [];
     private string selectedBranchId = string.Empty;
+    private List<ProductGroupNode> groups = [];
+    private List<ProductCategory> categories = [];
+    private string selectedGroupId = string.Empty;
+    private string selectedCategoryId = string.Empty;
+    private IntegrationSettings settings = new();
+    private CalculationModal calculationModal = default!;
+    private bool canViewCalculation = true;
+
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
 
     private EntityEditModal<Recommendation> recommendationModal = default!;
     private Recommendation editingRecommendation = new();
@@ -137,9 +167,32 @@
             {
                 Name = nameof(Recommendation.Reason),
                 Header = "Причина",
-                Width = 3,
+                Width = 2,
                 ValueSelector = recommendation => recommendation.Reason,
-                CellTemplate = recommendation => @<span>@recommendation.Reason</span>
+                CellTemplate = recommendation => @<span title="@recommendation.Reason">@recommendation.Reason</span>
+            },
+
+            new EntityColumn<Recommendation>
+            {
+                Name = "Calculation",
+                Header = "Расчёт",
+                Width = 1,
+                ValueSelector = recommendation => recommendation.HasCalculation,
+                CellTemplate = recommendation => @<span>
+                    @if (canViewCalculation && recommendation.HasCalculation)
+                    {
+                        <button class="btn btn-link btn-sm p-0"
+                                title="Показать формулы и промежуточные значения"
+                                @onclick="() => calculationModal.ShowAsync(recommendation.Id)"
+                                @onclick:stopPropagation="true">
+                            Формула
+                        </button>
+                    }
+                    else
+                    {
+                        <span class="text-muted">—</span>
+                    }
+                </span>
             }
 
         ];
@@ -158,6 +211,26 @@
         products = await Api.GetAll<Product>("api/products");
         branches = await Api.GetAll<Branch>("api/branches");
         units = await Api.GetAll<MeasureUnit>("api/units");
+        groups = await Api.GetProductGroupTreeAsync();
+        categories = await Api.GetAll<ProductCategory>("api/productcategories");
+        settings = await Api.GetSettingsAsync();
+        canViewCalculation = await CalculationAccess.CanViewAsync(settings, AuthenticationStateTask);
+    }
+
+    private async Task OnGroupSelectedAsync(string groupId)
+    {
+        selectedGroupId = groupId;
+        page = 1;
+
+        await LoadAsync();
+    }
+
+    private async Task OnCategorySelectedAsync(ChangeEventArgs args)
+    {
+        selectedCategoryId = args.Value?.ToString() ?? string.Empty;
+        page = 1;
+
+        await LoadAsync();
     }
 
     private string GetProductName(string productId)
@@ -260,7 +333,12 @@
                 selectedProductId,
                 sortColumn?.Name,
                 !sortAscending,
-                selectedBranchId);
+                selectedBranchId,
+                new Dictionary<string, string?>
+                {
+                    ["groupId"] = selectedGroupId,
+                    ["categoryId"] = selectedCategoryId
+                });
 
             SelectedIds = [];
             errorMessage = null;

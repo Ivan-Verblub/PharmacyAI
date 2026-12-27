@@ -32,6 +32,9 @@ public class PharmacyDbContext : DbContext
     public DbSet<Recommendation> Recommendations => Set<Recommendation>();
     public DbSet<Branch> Branches => Set<Branch>();
     public DbSet<Unit> Units => Set<Unit>();
+    public DbSet<ProductGroup> ProductGroups => Set<ProductGroup>();
+    public DbSet<ProductCategory> ProductCategories => Set<ProductCategory>();
+    public DbSet<SalesAnomalyMark> SalesAnomalyMarks => Set<SalesAnomalyMark>();
 
     public DbSet<Organization> Organizations => Set<Organization>();
     public DbSet<OrganizationContact> OrganizationContacts => Set<OrganizationContact>();
@@ -64,6 +67,28 @@ public class PharmacyDbContext : DbContext
         ConfigureTenantEntity<Recommendation>(modelBuilder, "recommendations");
         ConfigureTenantEntity<Branch>(modelBuilder, "branches");
         ConfigureTenantEntity<Unit>(modelBuilder, "units");
+        ConfigureTenantEntity<ProductGroup>(modelBuilder, "product_groups");
+        ConfigureTenantEntity<ProductCategory>(modelBuilder, "product_categories");
+        ConfigureTenantEntity<SalesAnomalyMark>(modelBuilder, "sales_anomaly_marks");
+
+        modelBuilder.Entity<Product>(e =>
+        {
+            e.Property(x => x.Price).HasColumnType("numeric(18,2)");
+        });
+
+        // Пошаговый расчёт хранится документом jsonb.
+        modelBuilder.Entity<Recommendation>(e =>
+        {
+            e.Property(x => x.Calculation)
+                .HasColumnType("jsonb")
+                .HasConversion(
+                    v => v == null ? null : System.Text.Json.JsonSerializer.Serialize(v, (System.Text.Json.JsonSerializerOptions?)null),
+                    v => v == null ? null : System.Text.Json.JsonSerializer.Deserialize<RecommendationCalculation>(v, (System.Text.Json.JsonSerializerOptions?)null),
+                    new Microsoft.EntityFrameworkCore.ChangeTracking.ValueComparer<RecommendationCalculation?>(
+                        (a, b) => ReferenceEquals(a, b),
+                        v => v == null ? 0 : v.GetHashCode(),
+                        v => v));
+        });
 
         // Организации и пользователи.
         modelBuilder.Entity<Organization>(e =>

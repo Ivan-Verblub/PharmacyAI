@@ -83,6 +83,7 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<AuditLogger>());
 
 builder.Services.AddHttpClient<RecommendationAnalysisService>();
 builder.Services.AddScoped<RecommendationPreparationService>();
+builder.Services.AddScoped<SalesReportService>();
 
 builder.Services.AddSingleton<FileImportReader>();
 builder.Services.AddScoped<DataImportService>();

@@ -15,7 +15,7 @@ namespace DataAPI.Services;
 /// </summary>
 public class ImportSchedulerService : BackgroundService
 {
-    private static readonly string[] EntityTypes = ["Branch", "Unit", "Product", "Flow", "Stock"];
+    private static readonly string[] EntityTypes = ["Branch", "Unit", "ProductGroup", "ProductCategory", "Product", "Flow", "Stock"];
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly AuditLogger _audit;

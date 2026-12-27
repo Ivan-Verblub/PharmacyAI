@@ -355,6 +355,8 @@ public class RecommendationAnalysisService
         - История спроса взята за период analysisFrom–analysisTo.
         - Каждая позиция относится к конкретному филиалу (branchId, branchName).
         - Количество указано в базовой единице unitName; закупка кратна purchaseUnitRatio.
+        - Если anomalyDays больше 0, разовые аномальные продажи (anomalyExcludedQuantity единиц) уже исключены из истории спроса и не должны повторяться в прогнозе; упомяни это в reason.
+        - groupPath и categoryName описывают группу и категорию товара; учитывай их только как справочную информацию.
 
         Правила:
         - Верни запись для каждой пары productId + branchId из входных данных.

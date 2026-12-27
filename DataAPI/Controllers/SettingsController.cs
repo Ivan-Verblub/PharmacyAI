@@ -15,7 +15,7 @@ namespace DataAPI.Controllers;
 [Route("api/settings")]
 public class SettingsController : ControllerBase
 {
-    private static readonly string[] EntityTypes = ["Product", "Flow", "Stock", "Branch", "Unit"];
+    private static readonly string[] EntityTypes = ["ProductGroup", "ProductCategory", "Product", "Flow", "Stock", "Branch", "Unit"];
 
     private readonly OrganizationSettingsStore _settingsStore;
     private readonly DataImportService _importService;
@@ -105,6 +105,8 @@ public class SettingsController : ControllerBase
     {
         "Branch" => settings.Branch,
         "Unit" => settings.Unit,
+        "ProductGroup" => settings.ProductGroup,
+        "ProductCategory" => settings.ProductCategory,
         "Product" => settings.Product,
         "Flow" => settings.Flow,
         "Stock" => settings.Stock,
@@ -118,6 +120,8 @@ public class SettingsController : ControllerBase
         ValidateImportSettings(settings.Stock, "остатков");
         ValidateImportSettings(settings.Branch, "филиалов");
         ValidateImportSettings(settings.Unit, "единиц измерения");
+        ValidateImportSettings(settings.ProductGroup, "групп товаров");
+        ValidateImportSettings(settings.ProductCategory, "категорий товаров");
 
         if (settings.Analysis.HistoryDays < 7 || settings.Analysis.HistoryDays > 3 * 366)
         {
@@ -129,6 +133,55 @@ public class SettingsController : ControllerBase
         {
             throw new ArgumentException(
                 "Коэффициент уровня сервиса должен быть больше нуля.");
+        }
+
+        if (!CalculationVisibilityModes.IsValid(settings.Analysis.CalculationVisibility))
+        {
+            throw new ArgumentException("Некорректное значение видимости расчёта.");
+        }
+
+        var anomalies = settings.Anomalies;
+
+        if (anomalies.Threshold < 1 || anomalies.Threshold > 20)
+        {
+            throw new ArgumentException("Порог аномальности должен быть от 1 до 20.");
+        }
+
+        if (anomalies.MinRatio < 1 || anomalies.MinRatio > 50)
+        {
+            throw new ArgumentException("Минимальная кратность к медиане должна быть от 1 до 50.");
+        }
+
+        if (anomalies.MinSalesDays < 3 || anomalies.MinSalesDays > 365)
+        {
+            throw new ArgumentException("Минимум дней с продажами для выявления аномалий — от 3 до 365.");
+        }
+
+        if (anomalies.Treatment is not (Models.AnomalyTreatments.Cap or Models.AnomalyTreatments.Median))
+        {
+            throw new ArgumentException("Некорректный способ замены аномальных продаж.");
+        }
+
+        var abc = settings.AbcXyz;
+
+        if (abc.HistoryDays < 28 || abc.HistoryDays > 3 * 366)
+        {
+            throw new ArgumentException("Период ABC/XYZ-анализа должен быть от 28 до 1098 дней.");
+        }
+
+        if (!AbcCriteria.IsValid(abc.Criterion) || !XyzPeriodicities.IsValid(abc.Periodicity))
+        {
+            throw new ArgumentException("Некорректный критерий ABC или периодичность XYZ.");
+        }
+
+        if (abc.AThreshold <= 0 || abc.AThreshold >= abc.BThreshold || abc.BThreshold >= 100)
+        {
+            throw new ArgumentException("Границы ABC: 0 < A < B < 100 %.");
+        }
+
+        if (abc.XThreshold <= 0 || abc.XThreshold >= abc.YThreshold)
+        {
+            throw new ArgumentException("Границы XYZ: 0 < X < Y.");
         }
     }
 
@@ -170,6 +223,8 @@ public static class ImportNames
         "Stock" => "Остатки",
         "Branch" => "Филиалы",
         "Unit" => "Единицы измерения",
+        "ProductGroup" => "Группы товаров",
+        "ProductCategory" => "Категории товаров",
         _ => entityType
     };
 }

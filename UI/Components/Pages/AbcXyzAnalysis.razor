@@ -1,0 +1,514 @@
+@page "/reports/abc-xyz"
+@rendermode InteractiveServer
+@using UI.Models
+@using UI.Components.Shared
+@using System.Globalization
+@using System.Text
+@inject ApiClient Api
+
+<PageTitle>ABC/XYZ-анализ</PageTitle>
+
+<h1>ABC/XYZ-анализ</h1>
+
+<div class="card mb-4">
+    <div class="card-header">Параметры отчёта</div>
+
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-md-3">
+                <label class="form-label">Период с</label>
+                <input class="form-control" type="date" @bind="from" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">по</label>
+                <input class="form-control" type="date" @bind="to" />
+            </div>
+            <div class="col-md-3">
+                <BranchSelect Branches="branches"
+                              IncludeAll="true"
+                              @bind-Value="branchId" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Категория</label>
+                <select class="form-select" @bind="categoryId">
+                    <option value="">Все категории</option>
+                    @foreach (var category in categories)
+                    {
+                        <option value="@category.Id">@category.Name</option>
+                    }
+                </select>
+            </div>
+
+            <div class="col-md-6">
+                <GroupSelect Groups="groups"
+                             ShowCounts="true"
+                             @bind-Value="groupId" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Критерий ABC</label>
+                <select class="form-select" @bind="criterion">
+                    <option value="Quantity">Количество продаж</option>
+                    <option value="Amount">Выручка (цена × количество)</option>
+                    <option value="SalesDays">Частота продаж (дни с продажами)</option>
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Периоды XYZ</label>
+                <select class="form-select" @bind="periodicity">
+                    <option value="Month">Месяцы</option>
+                    <option value="Week">Недели</option>
+                </select>
+            </div>
+
+            <div class="col-md-2">
+                <label class="form-label">Граница A, %</label>
+                <input class="form-control" type="number" min="1" max="99" step="1" @bind="aThreshold" />
+            </div>
+            <div class="col-md-2">
+                <label class="form-label">Граница B, %</label>
+                <input class="form-control" type="number" min="1" max="100" step="1" @bind="bThreshold" />
+            </div>
+            <div class="col-md-2">
+                <label class="form-label">Граница X, %</label>
+                <input class="form-control" type="number" min="0" step="1" @bind="xThreshold" />
+            </div>
+            <div class="col-md-2">
+                <label class="form-label">Граница Y, %</label>
+                <input class="form-control" type="number" min="0" step="1" @bind="yThreshold" />
+            </div>
+            <div class="col-md-4 d-flex align-items-end">
+                <div class="form-check mb-2">
+                    <input class="form-check-input" type="checkbox" id="exclude-anomalies" @bind="excludeAnomalies" />
+                    <label class="form-check-label" for="exclude-anomalies">
+                        Исключать аномальные продажи
+                    </label>
+                </div>
+            </div>
+        </div>
+
+        <div class="d-flex justify-content-between align-items-center mt-3 flex-wrap gap-2">
+            <div class="form-text m-0">
+                Значения по умолчанию задаются в настройках организации (раздел «ABC/XYZ-анализ»).
+            </div>
+            <div class="d-flex gap-2">
+                @if (report is not null && report.Rows.Count > 0)
+                {
+                    <a class="btn btn-outline-primary" href="@CsvHref" download="@CsvFileName">Выгрузить CSV</a>
+                }
+                <Button Color="ButtonColor.Primary" Disabled="@loading" @onclick="BuildAsync">
+                    @(loading ? "Формирование…" : "Сформировать")
+                </Button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@if (errorMessage is not null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+@if (report is not null)
+{
+    <div class="d-flex gap-3 flex-wrap mb-3 text-muted">
+        <span>Период: @report.From.ToString("dd.MM.yyyy")–@report.To.ToString("dd.MM.yyyy")</span>
+        <span>Критерий: @report.CriterionTitle.ToLowerInvariant()</span>
+        <span>Периодов XYZ: @report.Periods.Count</span>
+        <span>Товаров с продажами: @report.ProductCount</span>
+        @if (report.NoSalesCount > 0)
+        {
+            <span>без продаж: @report.NoSalesCount</span>
+        }
+        @if (report.ExcludeAnomalies)
+        {
+            <span>
+                Аномалии исключены: @report.AnomalyDays дн., @report.AnomalyExcludedQuantity ед.
+                (<a href="reports/anomalies">подробнее</a>)
+            </span>
+        }
+        else
+        {
+            <span>Аномалии не исключались</span>
+        }
+    </div>
+
+    <div class="row g-4 mb-4">
+        <div class="col-xl-7">
+            <div class="card h-100">
+                <div class="card-header d-flex justify-content-between">
+                    <span>Матрица ABC/XYZ</span>
+                    @if (cellFilter is not null)
+                    {
+                        <button class="btn btn-link btn-sm p-0" @onclick="() => cellFilter = null">Показать все товары</button>
+                    }
+                </div>
+                <div class="card-body">
+                    <table class="table abc-matrix mb-0">
+                        <thead>
+                            <tr>
+                                <th></th>
+                                <th>X <span class="fw-normal text-muted small">V ≤ @Num(report.XThreshold) %</span></th>
+                                <th>Y <span class="fw-normal text-muted small">≤ @Num(report.YThreshold) %</span></th>
+                                <th>Z <span class="fw-normal text-muted small">&gt; @Num(report.YThreshold) %</span></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var abc in new[] { "A", "B", "C" })
+                            {
+                                <tr>
+                                    <th>
+                                        @abc
+                                        <div class="fw-normal text-muted small">@AbcRange(abc)</div>
+                                    </th>
+                                    @foreach (var xyz in new[] { "X", "Y", "Z" })
+                                    {
+                                        var cell = report.Matrix.FirstOrDefault(x => x.Abc == abc && x.Xyz == xyz) ?? new AbcXyzCell { Abc = abc, Xyz = xyz };
+                                        var key = abc + xyz;
+
+                                        <td class="abc-cell abc-cell-@key.ToLowerInvariant() @(cellFilter == key ? "abc-cell-active" : string.Empty)"
+                                            title="@cell.Recommendation"
+                                            @onclick="() => cellFilter = cellFilter == key ? null : key">
+                                            <div class="abc-cell-key">@key</div>
+                                            <div class="abc-cell-count">@cell.Count</div>
+                                            <div class="abc-cell-share">@Num(cell.ValueShare) %</div>
+                                        </td>
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                    <div class="small text-muted mt-2">
+                        В ячейке — число товаров и их доля в итоговом значении критерия. Нажмите на ячейку, чтобы отфильтровать список.
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-5">
+            <div class="card h-100">
+                <div class="card-header">Рекомендации по управлению</div>
+                <div class="card-body small">
+                    @if (cellFilter is not null)
+                    {
+                        var selected = report.Matrix.FirstOrDefault(x => x.Abc + x.Xyz == cellFilter);
+                        <div class="fw-semibold mb-1">@cellFilter</div>
+                        <div>@selected?.Recommendation</div>
+                    }
+                    else
+                    {
+                        <ul class="ps-3 mb-0">
+                            @foreach (var cell in report.Matrix.Where(x => x.Count > 0))
+                            {
+                                <li><span class="fw-semibold">@(cell.Abc + cell.Xyz)</span> (@cell.Count): @cell.Recommendation</li>
+                            }
+                        </ul>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card mb-4">
+        <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <span>Товары @(cellFilter is null ? string.Empty : $"— класс {cellFilter}")</span>
+            <input class="form-control form-control-sm w-auto" placeholder="Поиск" @bind="rowSearch" @bind:event="oninput" />
+        </div>
+        <div class="card-body p-0 table-responsive">
+            <table class="table table-brand table-sm mb-0 abc-table">
+                <thead>
+                    <tr>
+                        <th class="text-end">№</th>
+                        <th>Товар</th>
+                        <th>Группа</th>
+                        <th class="text-end">Продано</th>
+                        <th class="text-end">Выручка, ₽</th>
+                        <th class="text-end">Дней продаж</th>
+                        <th class="text-end">Доля, %</th>
+                        <th class="text-end">Накоп., %</th>
+                        <th class="text-end">V, %</th>
+                        <th class="text-center">Класс</th>
+                        <th class="text-end">Аномалии</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var row in FilteredRows)
+                    {
+                        <tr>
+                            <td class="text-end text-muted">@(row.Rank > 0 ? row.Rank : "—")</td>
+                            <td>
+                                @row.ProductName
+                                @if (!string.IsNullOrWhiteSpace(row.CategoryName))
+                                {
+                                    <div class="small text-muted">@row.CategoryName</div>
+                                }
+                            </td>
+                            <td class="small">@row.GroupPath</td>
+                            <td class="text-end">@row.Quantity @row.UnitName</td>
+                            <td class="text-end">@row.Amount.ToString("N0")</td>
+                            <td class="text-end">@row.SalesDays</td>
+                            <td class="text-end">@Num(row.Share)</td>
+                            <td class="text-end">@Num(row.CumulativeShare)</td>
+                            <td class="text-end" title="@PeriodTitle(row)">@(row.Variation is null ? "—" : Num(row.Variation.Value))</td>
+                            <td class="text-center">
+                                @if (string.IsNullOrEmpty(row.AbcClass))
+                                {
+                                    <span class="text-muted">—</span>
+                                }
+                                else
+                                {
+                                    <span class="badge abc-badge abc-cell-@((row.AbcClass + row.XyzClass).ToLowerInvariant())">@row.AbcClass@row.XyzClass</span>
+                                }
+                            </td>
+                            <td class="text-end">
+                                @if (row.AnomalyDays > 0)
+                                {
+                                    <a href="@($"reports/anomalies?productId={Uri.EscapeDataString(row.ProductId)}")"
+                                       title="Исключено @row.AnomalyExcludedQuantity @row.UnitName">
+                                        @row.AnomalyDays дн.
+                                    </a>
+                                }
+                                else
+                                {
+                                    <span class="text-muted">—</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            @if (!FilteredRows.Any())
+            {
+                <div class="p-4 text-center text-muted">Нет товаров</div>
+            }
+        </div>
+    </div>
+
+    <div class="card mb-4">
+        <div class="card-header">Методика расчёта отчёта</div>
+        <div class="card-body">
+            <ol class="calc-steps mb-0">
+                @foreach (var step in report.Method)
+                {
+                    <li class="calc-step @(step.Applied ? string.Empty : "calc-step-skipped")">
+                        <div class="fw-semibold">@step.Title</div>
+                        @if (!string.IsNullOrWhiteSpace(step.Formula))
+                        {
+                            <div class="calc-formula">@step.Formula</div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(step.Substitution))
+                        {
+                            <div class="calc-substitution">@step.Substitution</div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(step.Result))
+                        {
+                            <div class="calc-step-result">→ @step.Result</div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(step.Note))
+                        {
+                            <div class="small text-muted">@step.Note</div>
+                        }
+                    </li>
+                }
+            </ol>
+        </div>
+    </div>
+}
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    private List<Branch> branches = [];
+    private List<ProductGroupNode> groups = [];
+    private List<ProductCategory> categories = [];
+
+    private DateTime from = DateTime.Today.AddDays(-364);
+    private DateTime to = DateTime.Today;
+    private string branchId = string.Empty;
+    private string groupId = string.Empty;
+    private string categoryId = string.Empty;
+    private string criterion = "Quantity";
+    private string periodicity = "Month";
+    private double aThreshold = 80;
+    private double bThreshold = 95;
+    private double xThreshold = 10;
+    private double yThreshold = 25;
+    private bool excludeAnomalies = true;
+
+    private AbcXyzReport? report;
+    private string? cellFilter;
+    private string rowSearch = string.Empty;
+    private bool loading;
+    private string? errorMessage;
+
+    private IEnumerable<AbcXyzRow> FilteredRows =>
+        (report?.Rows ?? [])
+            .Where(x => cellFilter is null || x.AbcClass + x.XyzClass == cellFilter)
+            .Where(x => string.IsNullOrWhiteSpace(rowSearch)
+                        || x.ProductName.Contains(rowSearch.Trim(), StringComparison.OrdinalIgnoreCase)
+                        || x.GroupPath.Contains(rowSearch.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var settings = await Api.GetSettingsAsync();
+            var abc = settings.AbcXyz;
+
+            from = DateTime.Today.AddDays(-Math.Max(1, abc.HistoryDays) + 1);
+            criterion = abc.Criterion;
+            periodicity = abc.Periodicity;
+            aThreshold = abc.AThreshold;
+            bThreshold = abc.BThreshold;
+            xThreshold = abc.XThreshold;
+            yThreshold = abc.YThreshold;
+            excludeAnomalies = settings.Anomalies.ApplyToAbcXyz;
+
+            branches = await Api.GetAll<Branch>("api/branches");
+            groups = await Api.GetProductGroupTreeAsync();
+            categories = await Api.GetAll<ProductCategory>("api/productcategories");
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = "Не удалось загрузить параметры. Проверьте подключение к API.";
+            Console.Error.WriteLine(ex);
+        }
+    }
+
+    private async Task BuildAsync()
+    {
+        if (from.Date > to.Date)
+        {
+            errorMessage = "Начало периода позже окончания.";
+            return;
+        }
+
+        if (aThreshold >= bThreshold)
+        {
+            errorMessage = "Граница A должна быть меньше границы B.";
+            return;
+        }
+
+        if (xThreshold >= yThreshold)
+        {
+            errorMessage = "Граница X должна быть меньше границы Y.";
+            return;
+        }
+
+        loading = true;
+        errorMessage = null;
+
+        try
+        {
+            report = await Api.GetAbcXyzReportAsync(new AbcXyzRequest
+            {
+                From = from.Date,
+                To = to.Date,
+                BranchIds = string.IsNullOrWhiteSpace(branchId) ? [] : [branchId],
+                GroupId = string.IsNullOrWhiteSpace(groupId) ? null : groupId,
+                CategoryId = string.IsNullOrWhiteSpace(categoryId) ? null : categoryId,
+                Criterion = criterion,
+                Periodicity = periodicity,
+                AThreshold = aThreshold,
+                BThreshold = bThreshold,
+                XThreshold = xThreshold,
+                YThreshold = yThreshold,
+                ExcludeAnomalies = excludeAnomalies
+            });
+
+            cellFilter = null;
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = $"Не удалось сформировать отчёт: {ex.Message}";
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private string AbcRange(string abc) => abc switch
+    {
+        "A" => $"до {Num(report!.AThreshold)} %",
+        "B" => $"{Num(report!.AThreshold)}–{Num(report!.BThreshold)} %",
+        _ => $"свыше {Num(report!.BThreshold)} %"
+    };
+
+    private string PeriodTitle(AbcXyzRow row)
+    {
+        if (report is null || row.PeriodValues.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        return string.Join("; ", report.Periods.Zip(row.PeriodValues, (p, v) => $"{p}: {Num(v)}"));
+    }
+
+    private static string Num(double value) => value.ToString(value % 1 == 0 ? "0" : "0.##", Ru);
+
+    private string CsvFileName => $"abc-xyz-{report?.From:yyyyMMdd}-{report?.To:yyyyMMdd}.csv";
+
+    private string CsvHref
+    {
+        get
+        {
+            if (report is null)
+            {
+                return "#";
+            }
+
+            var sb = new StringBuilder();
+            sb.Append('\uFEFF');
+            sb.Append("№;Товар;Группа;Категория;Продано;Ед.;Выручка;Дней продаж;Доля %;Накопленная доля %;V %;ABC;XYZ;Аномальных дней;Исключено");
+
+            foreach (var period in report.Periods)
+            {
+                sb.Append(';').Append(Csv(period));
+            }
+
+            sb.AppendLine();
+
+            foreach (var row in report.Rows)
+            {
+                sb.Append(row.Rank).Append(';')
+                  .Append(Csv(row.ProductName)).Append(';')
+                  .Append(Csv(row.GroupPath)).Append(';')
+                  .Append(Csv(row.CategoryName)).Append(';')
+                  .Append(row.Quantity).Append(';')
+                  .Append(Csv(row.UnitName)).Append(';')
+                  .Append(row.Amount.ToString("0.##", Ru)).Append(';')
+                  .Append(row.SalesDays).Append(';')
+                  .Append(Num(row.Share)).Append(';')
+                  .Append(Num(row.CumulativeShare)).Append(';')
+                  .Append(row.Variation is null ? string.Empty : Num(row.Variation.Value)).Append(';')
+                  .Append(row.AbcClass).Append(';')
+                  .Append(row.XyzClass).Append(';')
+                  .Append(row.AnomalyDays).Append(';')
+                  .Append(row.AnomalyExcludedQuantity);
+
+                foreach (var value in row.PeriodValues)
+                {
+                    sb.Append(';').Append(Num(value));
+                }
+
+                sb.AppendLine();
+            }
+
+            return "data:text/csv;charset=utf-8," + Uri.EscapeDataString(sb.ToString());
+        }
+    }
+
+    private static string Csv(string value)
+    {
+        const char quote = '"';
+
+        if (value.IndexOf(';') < 0 && value.IndexOf(quote) < 0)
+        {
+            return value;
+        }
+
+        var escaped = value.Replace(quote.ToString(), new string(quote, 2));
+
+        return quote + escaped + quote;
+    }
+}
