@@ -1,0 +1,14 @@
+@* Переключатель темы оформления. Кнопки обрабатывает wwwroot/theme.js,
+   поэтому компонент работает и на статических страницах (вход). *@
+
+<div class="theme-switch theme-switch-@Variant" role="group" aria-label="Тема оформления">
+    <button type="button" data-theme-set="light" title="Светлая тема">Светлая</button>
+    <button type="button" data-theme-set="dark" title="Тёмная тема">Тёмная</button>
+    <button type="button" data-theme-set="auto" title="Как в настройках системы">Авто</button>
+</div>
+
+@code {
+    /// <summary>Оформление: sidebar — в боковом меню, card — на карточке входа.</summary>
+    [Parameter]
+    public string Variant { get; set; } = "sidebar";
+}

@@ -437,7 +437,7 @@
         "Exclude" => @<span class="badge text-bg-danger">Исключено вручную</span>,
         "Keep" => @<span class="badge text-bg-secondary">Учитывается (вручную)</span>,
         _ when item.IsApplied => @<span class="badge text-bg-warning">Выявлено, исключается</span>,
-        _ => @<span class="badge text-bg-light">Не исключается</span>
+        _ => @<span class="badge badge-neutral">Не исключается</span>
     };
 
     private static string Num(double value) => value.ToString(Math.Abs(value % 1) < 0.005 ? "0" : "0.##", Ru);

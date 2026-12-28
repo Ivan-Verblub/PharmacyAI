@@ -1,0 +1,426 @@
+/* =========================================================
+   Темы оформления: светлая (по умолчанию) и тёмная.
+   Тема задаётся атрибутом data-bs-theme на <html> (Bootstrap 5.3),
+   выбранный режим (light / dark / auto) — атрибутом data-theme-mode.
+   Файл подключается после app.css и одинаков в UI и админ-панели.
+   ========================================================= */
+
+/* ---------- Общие элементы обеих тем ---------- */
+
+.badge-neutral {
+    background-color: var(--app-surface-alt);
+    color: var(--bs-body-color);
+    border: 1px solid var(--brand-line);
+    font-weight: 500;
+}
+
+/* Переключатель темы */
+.theme-switch {
+    display: inline-flex;
+    width: 100%;
+    padding: 2px;
+    border-radius: 0.5rem;
+    gap: 2px;
+}
+
+.theme-switch button {
+    flex: 1 1 0;
+    padding: 0.25rem 0.4rem;
+    border: 0;
+    border-radius: 0.375rem;
+    background: transparent;
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1.4;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.theme-switch button:focus-visible {
+    outline: 2px solid var(--brand-light);
+    outline-offset: 1px;
+}
+
+/* В боковом меню */
+.theme-switch-sidebar {
+    background: rgba(0, 0, 0, 0.18);
+}
+
+.theme-switch-sidebar button {
+    color: rgba(255, 255, 255, 0.75);
+}
+
+.theme-switch-sidebar button:hover {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.10);
+}
+
+/* На странице входа */
+.theme-switch-card {
+    margin-top: 1rem;
+    background: var(--app-surface-alt);
+    border: 1px solid var(--brand-line);
+}
+
+.theme-switch-card button {
+    color: var(--bs-secondary-color);
+}
+
+.theme-switch-card button:hover {
+    color: var(--bs-body-color);
+}
+
+/* Активный режим; без атрибута считается «Авто» */
+html[data-theme-mode="light"] .theme-switch button[data-theme-set="light"],
+html[data-theme-mode="dark"] .theme-switch button[data-theme-set="dark"],
+html[data-theme-mode="auto"] .theme-switch button[data-theme-set="auto"],
+html:not([data-theme-mode]) .theme-switch button[data-theme-set="auto"] {
+    cursor: default;
+}
+
+html[data-theme-mode="light"] .theme-switch-sidebar button[data-theme-set="light"],
+html[data-theme-mode="dark"] .theme-switch-sidebar button[data-theme-set="dark"],
+html[data-theme-mode="auto"] .theme-switch-sidebar button[data-theme-set="auto"],
+html:not([data-theme-mode]) .theme-switch-sidebar button[data-theme-set="auto"] {
+    color: #fff;
+    background: rgba(152, 203, 242, 0.28);
+}
+
+html[data-theme-mode="light"] .theme-switch-card button[data-theme-set="light"],
+html[data-theme-mode="dark"] .theme-switch-card button[data-theme-set="dark"],
+html[data-theme-mode="auto"] .theme-switch-card button[data-theme-set="auto"],
+html:not([data-theme-mode]) .theme-switch-card button[data-theme-set="auto"] {
+    color: #fff;
+    background: var(--brand);
+}
+
+/* ---------- Тёмная тема ---------- */
+
+html[data-bs-theme="dark"] {
+    color-scheme: dark;
+
+    --brand: #3F7FC7;
+    --brand-dark: #2F69AA;
+    --brand-ink: #E3E6EB;
+    --brand-bg: #14171C;
+    --brand-line: #343A46;
+
+    --app-surface: #1C2027;
+    --app-surface-alt: #232833;
+    --app-hover: #243447;
+    --app-muted: #A4A9B3;
+    --app-heading-accent: #8EC1EE;
+    --app-focus-gap: #14171C;
+
+    --bs-body-color: #E3E6EB;
+    --bs-body-color-rgb: 227, 230, 235;
+    --bs-body-bg: #14171C;
+    --bs-body-bg-rgb: 20, 23, 28;
+    --bs-emphasis-color: #FFFFFF;
+    --bs-secondary-color: #A4A9B3;
+    --bs-secondary-bg: #1C2027;
+    --bs-tertiary-bg: #20252E;
+    --bs-tertiary-bg-rgb: 32, 37, 46;
+    --bs-border-color: #343A46;
+    --bs-border-color-translucent: rgba(255, 255, 255, 0.12);
+    --bs-primary: #3F7FC7;
+    --bs-primary-rgb: 63, 127, 199;
+    --bs-link-color: #7FB6EE;
+    --bs-link-color-rgb: 127, 182, 238;
+    --bs-link-hover-color: #A9CFF5;
+    --bs-link-hover-color-rgb: 169, 207, 245;
+    --bs-heading-color: #E3E6EB;
+}
+
+html[data-bs-theme="dark"],
+html[data-bs-theme="dark"] body {
+    color: var(--bs-body-color);
+    background-color: var(--bs-body-bg);
+}
+
+html[data-bs-theme="dark"] a,
+html[data-bs-theme="dark"] .btn-link {
+    color: var(--bs-link-color);
+}
+
+html[data-bs-theme="dark"] a:hover,
+html[data-bs-theme="dark"] .btn-link:hover {
+    color: var(--bs-link-hover-color);
+}
+
+/* Каркас */
+html[data-bs-theme="dark"] .brand-sidebar {
+    background: linear-gradient(165deg, #1D3F66 0%, #152F4D 60%, #10243B 100%);
+    border-right: 1px solid #1E2633;
+}
+
+html[data-bs-theme="dark"] .brand-sidebar::after {
+    opacity: 0.07;
+}
+
+/* Карточки, модальные окна, списки */
+html[data-bs-theme="dark"] .card {
+    --bs-card-bg: var(--app-surface);
+    --bs-card-cap-bg: var(--app-surface);
+    --bs-card-border-color: var(--brand-line);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+html[data-bs-theme="dark"] .modal {
+    --bs-modal-bg: var(--app-surface);
+    --bs-modal-border-color: var(--brand-line);
+    --bs-modal-header-border-color: var(--brand-line);
+    --bs-modal-footer-border-color: var(--brand-line);
+}
+
+html[data-bs-theme="dark"] .dropdown-menu {
+    --bs-dropdown-bg: var(--app-surface-alt);
+    --bs-dropdown-border-color: var(--brand-line);
+    --bs-dropdown-link-hover-bg: var(--app-hover);
+}
+
+html[data-bs-theme="dark"] .list-group {
+    --bs-list-group-bg: var(--app-surface);
+    --bs-list-group-border-color: var(--brand-line);
+    --bs-list-group-action-hover-bg: var(--app-hover);
+}
+
+html[data-bs-theme="dark"] .modal-backdrop {
+    --bs-backdrop-opacity: 0.65;
+}
+
+/* Таблицы */
+html[data-bs-theme="dark"] .table {
+    --bs-table-bg: transparent;
+    --bs-table-color: var(--bs-body-color);
+    --bs-table-border-color: var(--brand-line);
+    --bs-table-striped-bg: rgba(255, 255, 255, 0.03);
+    --bs-table-hover-bg: rgba(255, 255, 255, 0.05);
+    --bs-table-active-bg: var(--app-hover);
+}
+
+html[data-bs-theme="dark"] .table-brand {
+    --bs-table-bg: var(--app-surface);
+}
+
+html[data-bs-theme="dark"] .table-light {
+    --bs-table-bg: var(--app-surface-alt);
+    --bs-table-color: var(--bs-body-color);
+    --bs-table-border-color: var(--brand-line);
+}
+
+/* Формы */
+html[data-bs-theme="dark"] .form-control,
+html[data-bs-theme="dark"] .form-select {
+    background-color: #161A20;
+    color: var(--bs-body-color);
+}
+
+html[data-bs-theme="dark"] .form-control:disabled,
+html[data-bs-theme="dark"] .form-select:disabled,
+html[data-bs-theme="dark"] .form-control[readonly] {
+    background-color: #1A1E25;
+    color: var(--bs-secondary-color);
+}
+
+html[data-bs-theme="dark"] .form-control::placeholder {
+    color: #6F7682;
+}
+
+html[data-bs-theme="dark"] .input-group-text {
+    background-color: var(--app-surface-alt);
+    border-color: var(--brand-line);
+    color: var(--bs-secondary-color);
+}
+
+html[data-bs-theme="dark"] .form-check-input {
+    background-color: #161A20;
+    border-color: #4A5260;
+}
+
+html[data-bs-theme="dark"] .form-check-input:checked {
+    background-color: var(--brand);
+    border-color: var(--brand);
+}
+
+html[data-bs-theme="dark"] .darker-border-checkbox.form-check-input {
+    border-color: #6F7682;
+}
+
+html[data-bs-theme="dark"] .branch-picker {
+    background: #161A20;
+}
+
+/* Кнопки */
+html[data-bs-theme="dark"] .btn-secondary {
+    --bs-btn-color: var(--bs-body-color);
+    --bs-btn-bg: #262C36;
+    --bs-btn-border-color: var(--brand-line);
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: #2E3541;
+    --bs-btn-hover-border-color: #485062;
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: #353D4B;
+    --bs-btn-active-border-color: #485062;
+    --bs-btn-disabled-color: #6F7682;
+    --bs-btn-disabled-bg: #20252E;
+    --bs-btn-disabled-border-color: var(--brand-line);
+}
+
+html[data-bs-theme="dark"] .btn-outline-primary {
+    --bs-btn-color: #7FB6EE;
+    --bs-btn-border-color: #3F7FC7;
+}
+
+html[data-bs-theme="dark"] .btn-outline-secondary {
+    --bs-btn-color: var(--bs-secondary-color);
+    --bs-btn-border-color: #485062;
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: #2E3541;
+    --bs-btn-hover-border-color: #5A6375;
+}
+
+html[data-bs-theme="dark"] .btn-close {
+    filter: invert(1) grayscale(100%) brightness(200%);
+}
+
+/* Пагинация */
+html[data-bs-theme="dark"] .pagination {
+    --bs-pagination-bg: var(--app-surface);
+    --bs-pagination-border-color: var(--brand-line);
+    --bs-pagination-color: #7FB6EE;
+    --bs-pagination-hover-color: #A9CFF5;
+    --bs-pagination-hover-bg: var(--app-hover);
+    --bs-pagination-hover-border-color: var(--brand-line);
+    --bs-pagination-disabled-bg: #181C22;
+    --bs-pagination-disabled-color: #5E6572;
+    --bs-pagination-disabled-border-color: var(--brand-line);
+}
+
+/* Уведомления */
+html[data-bs-theme="dark"] .alert-info {
+    --bs-alert-bg: #13293F;
+    --bs-alert-border-color: #1F4467;
+    --bs-alert-color: #B5D7F7;
+}
+
+html[data-bs-theme="dark"] .alert-warning {
+    --bs-alert-bg: #33290F;
+    --bs-alert-border-color: #574516;
+    --bs-alert-color: #F2D98A;
+}
+
+html[data-bs-theme="dark"] .alert-danger {
+    --bs-alert-bg: #3A1A1D;
+    --bs-alert-border-color: #5C2A2F;
+    --bs-alert-color: #F2B8BD;
+}
+
+html[data-bs-theme="dark"] .alert-success {
+    --bs-alert-bg: #142E21;
+    --bs-alert-border-color: #22503A;
+    --bs-alert-color: #A8E0C2;
+}
+
+html[data-bs-theme="dark"] .text-muted {
+    color: var(--bs-secondary-color) !important;
+}
+
+/* Проверка форм */
+html[data-bs-theme="dark"] .valid.modified:not([type=checkbox]) {
+    outline-color: #3FBF6B;
+}
+
+html[data-bs-theme="dark"] .invalid {
+    outline-color: #F26B6B;
+}
+
+html[data-bs-theme="dark"] .validation-message {
+    color: #F28B8B;
+}
+
+/* Страница входа */
+html[data-bs-theme="dark"] .login-shell {
+    background: linear-gradient(135deg, #0D1A2B 0%, #16314F 60%, #24598D 100%);
+}
+
+html[data-bs-theme="dark"] .login-card {
+    box-shadow: 0 1rem 2.5rem rgba(0, 0, 0, 0.55);
+}
+
+html[data-bs-theme="dark"] .login-brand {
+    background: #17324F;
+}
+
+/* Подсказка «Как пользоваться» */
+html[data-bs-theme="dark"] .page-hint-title,
+html[data-bs-theme="dark"] .page-hint > summary::after {
+    color: #7FB6EE;
+}
+
+/* Расчёт рекомендаций, методика */
+html[data-bs-theme="dark"] .calc-result {
+    background: rgba(63, 127, 199, 0.12);
+}
+
+html[data-bs-theme="dark"] .calc-symbol,
+html[data-bs-theme="dark"] .calc-substitution {
+    color: var(--bs-secondary-color);
+}
+
+html[data-bs-theme="dark"] .calc-formula {
+    background: #161D28;
+    border-left-color: #5B9BE0;
+}
+
+/* ABC/XYZ: те же оттенки «зелёный → жёлтый → красный», приглушённые */
+html[data-bs-theme="dark"] .abc-cell-active {
+    border-color: #E3E6EB !important;
+}
+
+html[data-bs-theme="dark"] .abc-cell-ax { background: #1F4D33; }
+html[data-bs-theme="dark"] .abc-cell-ay,
+html[data-bs-theme="dark"] .abc-cell-bx { background: #34502A; }
+html[data-bs-theme="dark"] .abc-cell-az,
+html[data-bs-theme="dark"] .abc-cell-by,
+html[data-bs-theme="dark"] .abc-cell-cx { background: #4D4622; }
+html[data-bs-theme="dark"] .abc-cell-bz,
+html[data-bs-theme="dark"] .abc-cell-cy { background: #553B22; }
+html[data-bs-theme="dark"] .abc-cell-cz { background: #552A2A; }
+
+html[data-bs-theme="dark"] .abc-cell,
+html[data-bs-theme="dark"] .abc-badge {
+    color: #F1F3F5;
+}
+
+/* График аномалий */
+html[data-bs-theme="dark"] .anomaly-chart {
+    background: #161B22;
+    border-color: var(--brand-line);
+}
+
+html[data-bs-theme="dark"] .bar-normal { fill: #4F7FC0; }
+html[data-bs-theme="dark"] .bar-anomaly { fill: #E06C6C; }
+html[data-bs-theme="dark"] .bar-corrected { fill: #9CCBF5; }
+html[data-bs-theme="dark"] .bar-selected { fill: rgba(255, 255, 255, 0.08); stroke: #E3E6EB; }
+html[data-bs-theme="dark"] .line-upper { stroke: #F07B7B; }
+html[data-bs-theme="dark"] .line-median { stroke: #66BB6A; }
+html[data-bs-theme="dark"] .legend-normal { background: #4F7FC0; }
+html[data-bs-theme="dark"] .legend-anomaly { background: #E06C6C; }
+html[data-bs-theme="dark"] .legend-corrected { background: #9CCBF5; }
+html[data-bs-theme="dark"] .legend-upper { background: #F07B7B; }
+html[data-bs-theme="dark"] .legend-median { background: #66BB6A; }
+
+/* Админ-панель */
+html[data-bs-theme="dark"] .online-dot {
+    background: #3FBF6B;
+}
+
+html[data-bs-theme="dark"] .audit-details {
+    background: #11151A;
+}
+
+/* Полосы прокрутки */
+html[data-bs-theme="dark"] * {
+    scrollbar-color: #3A414E transparent;
+}
