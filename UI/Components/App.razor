@@ -1,19 +1,22 @@
 
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-theme-mode="@ThemeMode" data-bs-theme="@(ThemeMode == "dark" ? "dark" : "light")">
 
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="/" />
+    <meta name="color-scheme" content="light dark" />
+    <script src="theme.js?v=@AssetVersion"></script>
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600&display=swap&subset=cyrillic" rel="stylesheet" />
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.7/dist/css/bootstrap.min.css" rel="stylesheet" />
     <link href="_content/Blazor.Bootstrap/blazor.bootstrap.css" rel="stylesheet" />
-    <link href="app.css" rel="stylesheet" />
-    <link href="UI.styles.css" rel="stylesheet" />
+    <link href="app.css?v=@AssetVersion" rel="stylesheet" />
+    <link href="UI.styles.css?v=@AssetVersion" rel="stylesheet" />
+    <link href="theme.css?v=@AssetVersion" rel="stylesheet" />
     <link rel="icon" type="image/svg+xml" href="img/favicon.svg" />
 
     <HeadOutlet @rendermode="PageRenderMode" />
@@ -32,6 +35,15 @@
 @code {
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
+
+    // Версия статических файлов: после обновления приложения браузер загрузит новые стили.
+    private static readonly string AssetVersion =
+        System.IO.File.GetLastWriteTimeUtc(typeof(App).Assembly.Location).Ticks.ToString("x");
+
+    // Тема из cookie (light / dark / auto): страница сразу отдаётся в выбранной теме.
+    // Для «auto» тему по настройкам системы уточняет theme.js до отрисовки.
+    private string ThemeMode =>
+        HttpContext.Request.Cookies["pharmacy-theme"] is "light" or "dark" ? HttpContext.Request.Cookies["pharmacy-theme"]! : "auto";
 
     // Страницы входа работают в статическом режиме (нужен HttpContext для записи cookie),
     // остальные — интерактивно.

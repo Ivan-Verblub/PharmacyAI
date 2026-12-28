@@ -39,6 +39,14 @@
     --bs-tertiary-bg: #EAF3FC;
     --bs-secondary-color: #5B5960;
     --bs-border-radius: 0.375rem;
+
+    /* Поверхности и служебные цвета (переопределяются тёмной темой в theme.css) */
+    --app-surface: #fff;
+    --app-surface-alt: var(--brand-bg);
+    --app-hover: #EAF3FC;
+    --app-muted: #5B5960;
+    --app-heading-accent: var(--brand-dark);
+    --app-focus-gap: #fff;
 }
 
 html, body {
@@ -248,19 +256,19 @@ a:hover, .btn-link:hover {
 
 .btn-secondary {
     --bs-btn-color: var(--brand-ink);
-    --bs-btn-bg: #fff;
+    --bs-btn-bg: var(--app-surface);
     --bs-btn-border-color: var(--brand-line);
     --bs-btn-hover-color: var(--brand-ink);
     --bs-btn-hover-bg: var(--brand-bg);
     --bs-btn-hover-border-color: #C4C4C4;
     --bs-btn-active-bg: var(--brand-line);
     --bs-btn-disabled-color: #8A888E;
-    --bs-btn-disabled-bg: #fff;
+    --bs-btn-disabled-bg: var(--app-surface);
     --bs-btn-disabled-border-color: var(--brand-line);
 }
 
 .btn:focus, .btn:active:focus, .btn-link.nav-link:focus, .form-control:focus, .form-select:focus, .form-check-input:focus {
-    box-shadow: 0 0 0 0.1rem #fff, 0 0 0 0.25rem rgba(50, 110, 182, 0.45);
+    box-shadow: 0 0 0 0.1rem var(--app-focus-gap), 0 0 0 0.25rem rgba(50, 110, 182, 0.45);
 }
 
 .period-switch {
@@ -286,11 +294,11 @@ a:hover, .btn-link:hover {
 }
 
 .form-text {
-    color: #6B6970;
+    color: var(--bs-secondary-color);
 }
 
 .branch-picker {
-    background: #fff;
+    background: var(--app-surface);
     max-height: 180px;
     overflow-y: auto;
 }
@@ -304,9 +312,9 @@ a:hover, .btn-link:hover {
 }
 
 .card-header {
-    background: #fff;
+    background: var(--app-surface);
     border-bottom: 2px solid var(--brand-light);
-    color: var(--brand-dark);
+    color: var(--app-heading-accent);
     font-size: 0.85rem;
     letter-spacing: 0.06em;
     text-transform: uppercase;
@@ -314,19 +322,19 @@ a:hover, .btn-link:hover {
 }
 
 .table-brand {
-    --bs-table-bg: #fff;
-    --bs-table-active-bg: #EAF3FC;
+    --bs-table-bg: var(--app-surface);
+    --bs-table-active-bg: var(--app-hover);
 }
 
 .table-brand thead th {
-    background: var(--brand-bg);
-    color: #5B5960;
+    background: var(--app-surface-alt);
+    color: var(--app-muted);
     font-size: 0.8rem;
     border-bottom: 1px solid var(--brand-line);
 }
 
 .table-brand tfoot th {
-    background: var(--brand-bg);
+    background: var(--app-surface-alt);
     border-top: 2px solid var(--brand-line);
 }
 
@@ -394,7 +402,7 @@ a:hover, .btn-link:hover {
 .login-card {
     width: 100%;
     max-width: 400px;
-    background: #fff;
+    background: var(--app-surface);
     border-radius: 0.75rem;
     box-shadow: 0 1rem 2.5rem rgba(25, 23, 26, 0.25);
     overflow: hidden;
@@ -517,7 +525,7 @@ a:hover, .btn-link:hover {
     border: 1px solid var(--brand-line);
     border-left: 3px solid var(--brand);
     border-radius: 0.375rem;
-    background: #fff;
+    background: var(--app-surface);
     font-size: 0.875rem;
     color: var(--brand-ink);
 }
@@ -580,5 +588,5 @@ a:hover, .btn-link:hover {
 .login-hint {
     margin-top: 1rem;
     font-size: 0.8rem;
-    color: #6c757d;
+    color: var(--bs-secondary-color);
 }
