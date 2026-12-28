@@ -1,0 +1,464 @@
+@using UI.Models
+@inject ApiClient Api
+
+<div class="card mb-4">
+    <div class="card-header fw-semibold d-flex justify-content-between align-items-center">
+        <span>Импорт данных</span>
+        <span class="small text-muted fw-normal">
+            Формат пакета: PharmacyAI.Exchange v1 —
+            <a href="samples/exchange-sample.json" download>JSON</a>,
+            <a href="samples/exchange-sample.xml" download>XML</a>,
+            <a href="samples/exchange-sample-csv.zip" download>CSV в ZIP</a>
+        </span>
+    </div>
+
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-md-3">
+                <label class="form-label">Источник</label>
+                <select class="form-select" @bind="Settings.SourceType">
+                    <option value="File">Файл</option>
+                    <option value="Folder">Каталог</option>
+                </select>
+            </div>
+
+            <div class="col-md-9">
+                <label class="form-label">@(IsFolder ? "Путь к каталогу" : "Путь к файлу")</label>
+                <input class="form-control"
+                       placeholder="@(IsFolder ? @"C:\PharmacyAI\import" : @"C:\PharmacyAI\import\exchange.json")"
+                       @bind="Settings.Path" />
+                <div class="form-text">
+                    @if (IsFolder)
+                    {
+                        <text>Каждый пакет (JSON, XML, ZIP) загружается отдельно в порядке имён; отдельные файлы разделов (products.csv, flows.csv…) — вместе одной загрузкой.</text>
+                    }
+                    else
+                    {
+                        <text>JSON или XML со всеми разделами, ZIP с файлами разделов или CSV одного раздела.</text>
+                    }
+                </div>
+            </div>
+
+            @if (IsFolder)
+            {
+                <div class="col-md-6">
+                    <label class="form-label">Маски файлов</label>
+                    <input class="form-control" @bind="Settings.FileMask" />
+                    <div class="form-text">Через «;», например <code>*.json;*.zip</code>.</div>
+                </div>
+
+                <div class="col-md-6">
+                    <label class="form-label">После загрузки</label>
+                    <select class="form-select" @bind="Settings.AfterImport">
+                        <option value="Keep">Оставить файлы в каталоге</option>
+                        <option value="Move">Перенести в processed / error</option>
+                        <option value="Delete">Удалить (ошибочные — в error)</option>
+                    </select>
+                </div>
+            }
+
+            <div class="col-md-4">
+                <label class="form-label">Режим по умолчанию</label>
+                <select class="form-select" @bind="Settings.DefaultMode">
+                    <option value="Full">Замена раздела</option>
+                    <option value="Merge">Добавление и обновление</option>
+                </select>
+                <div class="form-text">Если режим не указан в файле. Для движений в файле можно задать замену за период.</div>
+            </div>
+
+            <div class="col-md-4">
+                <label class="form-label">Кодировка CSV</label>
+                <select class="form-select" @bind="Settings.Encoding">
+                    <option value="Auto">Автоопределение</option>
+                    <option value="utf-8">UTF-8</option>
+                    <option value="windows-1251">Windows-1251</option>
+                </select>
+            </div>
+
+            <div class="col-md-4">
+                <label class="form-label">Разделитель CSV</label>
+                <select class="form-select" @bind="Settings.CsvDelimiter">
+                    <option value="Auto">Автоопределение</option>
+                    <option value=";">Точка с запятой</option>
+                    <option value=",">Запятая</option>
+                    <option value="\t">Табуляция</option>
+                    <option value="|">Вертикальная черта</option>
+                </select>
+            </div>
+
+            <div class="col-12">
+                <label class="form-label">Загружаемые разделы</label>
+                <div class="d-flex flex-wrap gap-3">
+                    @foreach (var sec in ImportSections.All)
+                    {
+                        var id = "import-section-" + sec;
+                        <div class="form-check">
+                            <input class="form-check-input"
+                                   type="checkbox"
+                                   id="@id"
+                                   checked="@Settings.Sections.Contains(sec)"
+                                   @onchange="args => ToggleSection(sec, (bool)args.Value!)" />
+                            <label class="form-check-label" for="@id">@ImportSections.Title(sec)</label>
+                        </div>
+                    }
+                </div>
+                <div class="form-text">Разделы, которых нет в файле, не изменяются. Отключённые разделы пропускаются, даже если есть в файле.</div>
+            </div>
+
+            <div class="col-12">
+                <button type="button" class="btn btn-link btn-sm p-0" @onclick="() => showFileNames = !showFileNames">
+                    @(showFileNames ? "Скрыть имена файлов разделов" : "Имена файлов разделов (для CSV и файлов прежнего формата)")
+                </button>
+
+                @if (showFileNames)
+                {
+                    <div class="row g-2 mt-1">
+                        @foreach (var sec in ImportSections.All)
+                        {
+                            <div class="col-md-3">
+                                <label class="form-label small mb-0">@ImportSections.Title(sec)</label>
+                                <input class="form-control form-control-sm"
+                                       placeholder="@(sec + ".csv")"
+                                       value="@FileName(sec)"
+                                       @onchange="args => SetFileName(sec, args.Value?.ToString())" />
+                            </div>
+                        }
+                        <div class="form-text">Пусто — стандартное имя (products.csv, «товары.csv» и т. п.).</div>
+                    </div>
+                }
+            </div>
+
+            <div class="col-md-6">
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="import-enabled" @bind="Settings.IsEnabled" />
+                    <label class="form-check-label" for="import-enabled">Импорт по расписанию включён</label>
+                </div>
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="import-skip" @bind="Settings.SkipUnchanged" />
+                    <label class="form-check-label" for="import-skip">Не загружать повторно неизменённые файлы</label>
+                </div>
+            </div>
+
+            <div class="col-md-6 text-muted small">
+                Расписание: @ScheduleText()
+            </div>
+        </div>
+    </div>
+
+    <AuthorizeView Roles="Administrator,Manager">
+        <div class="card-footer">
+            <div class="d-flex flex-wrap gap-2 align-items-center">
+                <Button Color="ButtonColor.Primary" Size="ButtonSize.Small" @onclick="OnScheduleClicked">
+                    Расписание
+                </Button>
+                <Button Color="ButtonColor.Secondary" Outline="true" Size="ButtonSize.Small" Disabled="busy" @onclick="() => RunAsync(true)">
+                    Проверить источник
+                </Button>
+                <Button Color="ButtonColor.Warning" Size="ButtonSize.Small" Disabled="busy" @onclick="() => RunAsync(false)">
+                    Загрузить сейчас
+                </Button>
+
+                <span class="vr mx-2"></span>
+
+                <InputFile OnChange="OnFileSelected" class="form-control form-control-sm" style="max-width: 320px" accept=".json,.xml,.csv,.txt,.zip" />
+                <Button Color="ButtonColor.Secondary" Outline="true" Size="ButtonSize.Small" Disabled="@(busy || selectedFile is null)" @onclick="() => UploadAsync(true)">
+                    Проверить файл
+                </Button>
+                <Button Color="ButtonColor.Warning" Outline="true" Size="ButtonSize.Small" Disabled="@(busy || selectedFile is null)" @onclick="() => UploadAsync(false)">
+                    Загрузить файл
+                </Button>
+
+                @if (busy)
+                {
+                    <span class="spinner-border spinner-border-sm text-secondary" role="status"></span>
+                }
+            </div>
+            <div class="form-text">
+                «Проверить» читает файлы и выполняет загрузку в транзакции с откатом — данные не меняются.
+                Перед загрузкой из источника настройки сохраняются.
+            </div>
+        </div>
+    </AuthorizeView>
+</div>
+
+@if (message is not null)
+{
+    <div class="alert @(messageIsError ? "alert-danger" : "alert-info") small">@message</div>
+}
+
+@if (history.Count > 0)
+{
+    <div class="card mb-4">
+        <div class="card-header fw-semibold">Последние загрузки</div>
+        <div class="table-responsive">
+            <table class="table table-sm mb-0 align-top">
+                <thead>
+                    <tr>
+                        <th>Время</th>
+                        <th>Запуск</th>
+                        <th>Файлы</th>
+                        <th>Результат</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var result in history)
+                    {
+                        <tr>
+                            <td class="text-nowrap">@result.StartedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss")</td>
+                            <td class="text-nowrap">
+                                @TriggerTitle(result.Trigger)
+                                @if (result.DryRun)
+                                {
+                                    <span class="badge text-bg-secondary ms-1">проверка</span>
+                                }
+                                <div class="small text-muted">@result.Actor</div>
+                            </td>
+                            <td class="small">
+                                @string.Join(", ", result.Files)
+                                @if (!string.IsNullOrWhiteSpace(result.Source))
+                                {
+                                    <div class="text-muted">Источник: @result.Source</div>
+                                }
+                            </td>
+                            <td class="small">
+                                @if (!result.Success)
+                                {
+                                    <span class="badge text-bg-danger">Ошибка</span>
+                                    <ul class="mb-0 ps-3">
+                                        @foreach (var error in result.Errors.Take(10))
+                                        {
+                                            <li>@error</li>
+                                        }
+                                    </ul>
+                                }
+                                else if (result.Skipped)
+                                {
+                                    <span class="badge text-bg-light border">Пропущено</span>
+                                }
+                                else
+                                {
+                                    <span class="badge text-bg-success">@(result.DryRun ? "Проверено" : "Загружено")</span>
+                                    <ul class="mb-0 ps-3">
+                                        @foreach (var sec in result.Sections)
+                                        {
+                                            <li>
+                                                @sec.Title — @ImportResult.ModeTitle(sec.Mode)@(sec.Period is null ? "" : " " + sec.Period):
+                                                записей @sec.Written@(sec.Received != sec.Written ? " из " + sec.Received : "")@(sec.Deleted > 0 ? ", удалено " + sec.Deleted : "")
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+
+                                @if (result.Warnings.Count > 0)
+                                {
+                                    <ul class="mb-0 ps-3 text-warning-emphasis">
+                                        @foreach (var warning in result.Warnings.Take(10))
+                                        {
+                                            <li>@warning</li>
+                                        }
+                                    </ul>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+    private const long MaxFileSize = 100L * 1024 * 1024;
+
+    [Parameter, EditorRequired]
+    public ImportSettings Settings { get; set; } = new();
+
+    [Parameter]
+    public EventCallback OnScheduleClicked { get; set; }
+
+    /// <summary>Сохранение настроек перед загрузкой из источника; false — сохранить не удалось.</summary>
+    [Parameter]
+    public Func<Task<bool>>? SaveBeforeRun { get; set; }
+
+    private List<ImportResult> history = [];
+    private IBrowserFile? selectedFile;
+    private bool busy;
+    private bool showFileNames;
+    private string? message;
+    private bool messageIsError;
+
+    private bool IsFolder => Settings.SourceType == ImportSourceTypes.Folder;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadHistoryAsync();
+    }
+
+    private async Task LoadHistoryAsync()
+    {
+        try
+        {
+            history = await Api.GetImportHistoryAsync();
+        }
+        catch (HttpRequestException)
+        {
+            history = [];
+        }
+    }
+
+    private void ToggleSection(string section, bool enabled)
+    {
+        Settings.Sections.Remove(section);
+
+        if (enabled)
+        {
+            Settings.Sections.Add(section);
+        }
+    }
+
+    private string FileName(string section) =>
+        Settings.FileNames.FirstOrDefault(x => string.Equals(x.Key, section, StringComparison.OrdinalIgnoreCase)).Value ?? string.Empty;
+
+    private void SetFileName(string section, string? value)
+    {
+        foreach (var key in Settings.FileNames.Keys.Where(k => string.Equals(k, section, StringComparison.OrdinalIgnoreCase)).ToList())
+        {
+            Settings.FileNames.Remove(key);
+        }
+
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            Settings.FileNames[section] = value.Trim();
+        }
+    }
+
+    private string ScheduleText()
+    {
+        var schedule = Settings.Schedule;
+
+        if (!schedule.IsEnabled)
+        {
+            return "не настроено";
+        }
+
+        var mode = schedule.RepeatMode switch
+        {
+            "Daily" => "ежедневно",
+            "Weekly" => "по дням недели",
+            "Monthly" => "ежемесячно",
+            _ => "через интервал"
+        };
+
+        return $"{mode}, каждые {schedule.RepeatIntervalSeconds} сек. с {schedule.StartTime:HH\\:mm} до {schedule.EndTime:HH\\:mm}"
+               + (Settings.IsEnabled ? string.Empty : " (импорт выключен)");
+    }
+
+    private static string TriggerTitle(string trigger) => trigger switch
+    {
+        "Schedule" => "По расписанию",
+        "Upload" => "Файл из браузера",
+        _ => "Вручную"
+    };
+
+    private async Task RunAsync(bool dryRun)
+    {
+        if (SaveBeforeRun is not null && !await SaveBeforeRun())
+        {
+            return;
+        }
+
+        busy = true;
+        message = null;
+
+        try
+        {
+            var results = await Api.RunImportAsync(dryRun);
+            ShowOutcome(results);
+        }
+        catch (HttpRequestException ex)
+        {
+            ShowError(ex.Message);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        await LoadHistoryAsync();
+    }
+
+    private void OnFileSelected(InputFileChangeEventArgs args)
+    {
+        selectedFile = args.File;
+        message = null;
+    }
+
+    private async Task UploadAsync(bool dryRun)
+    {
+        if (selectedFile is null)
+        {
+            return;
+        }
+
+        if (selectedFile.Size > MaxFileSize)
+        {
+            ShowError("Файл больше 100 МБ. Положите его в каталог импорта и используйте «Загрузить сейчас».");
+            return;
+        }
+
+        busy = true;
+        message = null;
+
+        try
+        {
+            using var buffer = new MemoryStream();
+            await using (var stream = selectedFile.OpenReadStream(MaxFileSize))
+            {
+                await stream.CopyToAsync(buffer);
+            }
+
+            buffer.Position = 0;
+            var result = await Api.UploadImportAsync(buffer, selectedFile.Name, dryRun);
+            ShowOutcome([result]);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        {
+            ShowError(ex.Message);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        await LoadHistoryAsync();
+    }
+
+    private void ShowOutcome(List<ImportResult> results)
+    {
+        var failed = results.FirstOrDefault(r => !r.Success);
+
+        if (failed is not null)
+        {
+            ShowError("Загрузка не выполнена, данные не изменены. " + string.Join(" ", failed.Errors.Take(3)));
+            return;
+        }
+
+        messageIsError = false;
+
+        if (results.All(r => r.Skipped))
+        {
+            message = string.Join(" ", results.SelectMany(r => r.Warnings).DefaultIfEmpty("Нечего загружать."));
+            return;
+        }
+
+        var dryRun = results.Any(r => r.DryRun);
+        message = (dryRun ? "Проверка пройдена, данные не изменены. " : "Загрузка выполнена. ")
+                  + string.Join(" ", results.Where(r => !r.Skipped).Select(r => r.Summary() + "."));
+    }
+
+    private void ShowError(string text)
+    {
+        message = text;
+        messageIsError = true;
+    }
+}

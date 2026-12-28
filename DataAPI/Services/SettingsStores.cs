@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using DataAPI.Infrastructure;
@@ -130,6 +131,9 @@ public class OrganizationSettingsStore
         _db = db;
         _tenant = tenant;
         _defaults = defaults.Value;
+
+        // Привязка конфигурации дополняет список значений по умолчанию — убираем повторы.
+        _defaults.Import.Sections = _defaults.Import.Sections.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     public Task<IntegrationSettings> LoadAsync(CancellationToken cancellationToken = default) =>
@@ -142,9 +146,14 @@ public class OrganizationSettingsStore
             .Select(x => x.Value)
             .FirstOrDefaultAsync(cancellationToken);
 
-        return json is null
-            ? SettingsJson.Clone(_defaults)
-            : JsonSerializer.Deserialize<IntegrationSettings>(json, SettingsJson.Options) ?? SettingsJson.Clone(_defaults);
+        if (json is null)
+        {
+            return SettingsJson.Clone(_defaults);
+        }
+
+        var settings = JsonSerializer.Deserialize<IntegrationSettings>(json, SettingsJson.Options) ?? SettingsJson.Clone(_defaults);
+        LegacyImportSettings.Upgrade(json, settings);
+        return settings;
     }
 
     public async Task SaveAsync(IntegrationSettings settings, CancellationToken cancellationToken = default)
@@ -165,5 +174,73 @@ public class OrganizationSettingsStore
         record.UpdatedBy = _tenant.Login;
 
         await _db.SaveChangesAsync(cancellationToken);
+    }
+}
+
+/// <summary>
+/// Перенос прежних настроек импорта (отдельные разделы product, flow, stock… со своими файлами
+/// и расписаниями) в единую настройку: каталог общих файлов, имена файлов разделов,
+/// расписание первого включённого раздела. Сохраняется при следующем сохранении настроек.
+/// </summary>
+internal static class LegacyImportSettings
+{
+    private static readonly (string Key, string Section)[] Legacy =
+    [
+        ("unit", "units"), ("branch", "branches"), ("productGroup", "productGroups"),
+        ("productCategory", "productCategories"), ("product", "products"), ("stock", "stocks"), ("flow", "flows")
+    ];
+
+    public static void Upgrade(string json, IntegrationSettings settings)
+    {
+        JsonObject? root;
+
+        try
+        {
+            root = JsonNode.Parse(json) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return;
+        }
+
+        if (root is null || root.ContainsKey("import"))
+        {
+            return;
+        }
+
+        var legacy = Legacy
+            .Select(x => (x.Section, Node: root[x.Key] as JsonObject))
+            .Where(x => x.Node is not null && !string.IsNullOrWhiteSpace((string?)x.Node["filePath"]))
+            .Select(x => (x.Section,
+                Path: ((string)x.Node!["filePath"]!).Trim(),
+                Enabled: (bool?)x.Node["isEnabled"] == true,
+                Schedule: x.Node["schedule"]))
+            .ToList();
+
+        if (legacy.Count == 0)
+        {
+            return;
+        }
+
+        var import = settings.Import;
+        var directories = legacy.Select(x => System.IO.Path.GetDirectoryName(x.Path) ?? string.Empty).Distinct().ToList();
+
+        import.SourceType = ImportSourceTypes.Folder;
+        import.Path = directories.Count == 1 ? directories[0] : directories.OrderBy(d => d.Length).First();
+        import.FileMask = string.Join(";", legacy.Select(x => System.IO.Path.GetFileName(x.Path)).Distinct());
+        import.AfterImport = ImportAfterActions.Keep;
+        import.SkipUnchanged = true;
+        import.DefaultMode = ImportModes.Full;
+        import.Sections = legacy.Select(x => x.Section).ToList();
+        import.FileNames = legacy.ToDictionary(x => x.Section, x => System.IO.Path.GetFileName(x.Path), StringComparer.OrdinalIgnoreCase);
+        import.IsEnabled = legacy.Any(x => x.Enabled);
+
+        var schedule = legacy.FirstOrDefault(x => x.Enabled && (bool?)x.Schedule?["isEnabled"] == true).Schedule
+                       ?? legacy.First().Schedule;
+
+        if (schedule is not null)
+        {
+            import.Schedule = schedule.Deserialize<ImportScheduleSettings>(SettingsJson.Options) ?? new ImportScheduleSettings();
+        }
     }
 }

@@ -96,6 +96,13 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
+# Вывод dotnet, winget и psql читается как UTF-8 — иначе русские сообщения в журнале искажаются.
+try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch { }
+$OutputEncoding = New-Object Text.UTF8Encoding($false)
+$env:PGCLIENTENCODING = 'UTF8'
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+$env:DOTNET_NOLOGO = '1'
+
 # ---------------------------------------------------------------------------
 # Общие функции
 # ---------------------------------------------------------------------------
@@ -361,6 +368,15 @@ try {
 
     if (-not (Test-Path (Join-Path $SourceDir 'PharmacyAI.sln'))) {
         throw "В каталоге $SourceDir нет PharmacyAI.sln."
+    }
+    # Версия без админ-панели и поддержки служб Windows этим скриптом не устанавливается
+    # (например, ветка master до слияния многопользовательского режима).
+    $missing = @('DataAPI\DataAPI.csproj', 'UI\UI.csproj', 'AdminPanel\AdminPanel.csproj') |
+        Where-Object { -not (Test-Path (Join-Path $SourceDir $_)) }
+    $windowsService = Select-String -Path (Join-Path $SourceDir 'DataAPI\Program.cs') -Pattern 'UseWindowsService' -Quiet -ErrorAction SilentlyContinue
+    if ($missing -or -not $windowsService) {
+        throw ("Исходники в $SourceDir устарели: нет " + $(if ($missing) { ($missing -join ', ') } else { 'поддержки запуска как служба Windows' }) +
+            ". Запустите install.cmd из полного архива проекта или укажите ветку: -Branch feature/multiuser-analytics.")
     }
     Write-Ok "Исходники: $SourceDir"
 

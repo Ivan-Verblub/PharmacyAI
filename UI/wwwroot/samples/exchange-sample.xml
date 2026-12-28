@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Exchange format="PharmacyAI.Exchange" version="1" createdAt="2026-12-28T09:00:00+03:00" source="1С:Розница" mode="Full">
+  <Units>
+    <Unit Id="unit-pcs" Code="796" Name="Штука" ShortName="шт" />
+    <Unit Id="unit-pack" Code="778" Name="Упаковка" ShortName="уп" />
+  </Units>
+  <Branches>
+    <Branch Id="branch-main" Code="001" Name="Основной" Address="г. Мурманск, пр. Ленина, 1" IsActive="true" />
+    <Branch Id="branch-north" Code="002" Name="Аптека Север" Address="г. Мурманск, ул. Северная, 5" IsActive="true" />
+  </Branches>
+  <ProductGroups>
+    <ProductGroup Id="g-med" Code="01" Name="Лекарственные средства" SortOrder="1" />
+    <ProductGroup Id="g-analg" Code="0101" Name="Анальгетики" ParentId="g-med" SortOrder="1" />
+    <ProductGroup Id="g-vit" Code="02" Name="Витамины" SortOrder="2" />
+  </ProductGroups>
+  <ProductCategories>
+    <ProductCategory Id="c-otc" Code="OTC" Name="Безрецептурные" Description="Отпуск без рецепта" />
+    <ProductCategory Id="c-rx" Code="RX" Name="Рецептурные" Description="Отпуск по рецепту" />
+  </ProductCategories>
+  <Products>
+    <Product Id="p-paracetamol" Name="Парацетамол 500 мг №20" DeliveryDays="3" StorageLife="1095" UnitId="unit-pcs" PurchaseUnitId="unit-pack" PurchaseUnitRatio="10" MinPurchaseQuantity="5" GroupId="g-analg" CategoryId="c-otc" Price="45.9" />
+    <Product Id="p-vitc" Name="Витамин C 500 мг №30" DeliveryDays="5" StorageLife="730" UnitId="unit-pcs" PurchaseUnitRatio="1" MinPurchaseQuantity="0" GroupId="g-vit" CategoryId="c-otc" Price="129.0" />
+  </Products>
+  <Stocks>
+    <Stock Id="s-1" ProductId="p-paracetamol" BranchId="branch-main" Quantity="42" Reserve="2" Transit="10" />
+    <Stock Id="s-2" ProductId="p-vitc" BranchId="branch-north" Quantity="15" Reserve="0" Transit="0" />
+  </Stocks>
+  <Flows mode="Period" from="2026-12-01" to="2026-12-27" branches="branch-main,branch-north">
+    <Flow Id="f-1" Date="2026-12-01" ProductId="p-paracetamol" BranchId="branch-main" QuantityIncome="50" QuantityOutcome="0" ReserveIncome="0" ReserveOutcome="0" />
+    <Flow Id="f-2" Date="2026-12-02" ProductId="p-paracetamol" BranchId="branch-main" QuantityIncome="0" QuantityOutcome="8" ReserveIncome="0" ReserveOutcome="0" />
+    <Flow Id="f-3" Date="2026-12-02" ProductId="p-vitc" BranchId="branch-north" QuantityIncome="0" QuantityOutcome="3" ReserveIncome="0" ReserveOutcome="0" />
+  </Flows>
+</Exchange>

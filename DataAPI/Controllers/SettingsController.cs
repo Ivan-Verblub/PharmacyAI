@@ -15,19 +15,14 @@ namespace DataAPI.Controllers;
 [Route("api/settings")]
 public class SettingsController : ControllerBase
 {
-    private static readonly string[] EntityTypes = ["ProductGroup", "ProductCategory", "Product", "Flow", "Stock", "Branch", "Unit"];
-
     private readonly OrganizationSettingsStore _settingsStore;
-    private readonly DataImportService _importService;
     private readonly IConfiguration _configuration;
 
     public SettingsController(
         OrganizationSettingsStore settingsStore,
-        DataImportService importService,
         IConfiguration configuration)
     {
         _settingsStore = settingsStore;
-        _importService = importService;
         _configuration = configuration;
     }
 
@@ -64,64 +59,9 @@ public class SettingsController : ControllerBase
         return NoContent();
     }
 
-    [HttpPost("import/{entityType}")]
-    [Authorize(Policy = AuthPolicies.Edit)]
-    public async Task<IActionResult> ImportNow(
-        string entityType,
-        CancellationToken cancellationToken)
-    {
-        if (!EntityTypes.Contains(entityType))
-        {
-            return BadRequest($"Неизвестный тип импорта: {entityType}");
-        }
-
-        var settings = await _settingsStore.LoadAsync(cancellationToken);
-        var importSettings = Select(settings, entityType);
-
-        try
-        {
-            ImportPathGuard.Check(importSettings.FilePath, _configuration);
-        }
-        catch (ArgumentException ex)
-        {
-            return BadRequest(ex.Message);
-        }
-
-        var count = await _importService.ImportAsync(
-            entityType,
-            importSettings,
-            cancellationToken);
-
-        HttpContext.Audit().Message = $"Импорт «{ImportNames.Name(entityType)}» из {importSettings.FilePath}: загружено {count}";
-
-        return Ok(new
-        {
-            entityType,
-            importedCount = count
-        });
-    }
-
-    public static ImportSettings Select(IntegrationSettings settings, string entityType) => entityType switch
-    {
-        "Branch" => settings.Branch,
-        "Unit" => settings.Unit,
-        "ProductGroup" => settings.ProductGroup,
-        "ProductCategory" => settings.ProductCategory,
-        "Product" => settings.Product,
-        "Flow" => settings.Flow,
-        "Stock" => settings.Stock,
-        _ => throw new NotSupportedException($"Неизвестный тип импорта: {entityType}")
-    };
-
     private void ValidateSettings(IntegrationSettings settings)
     {
-        ValidateImportSettings(settings.Product, "товаров");
-        ValidateImportSettings(settings.Flow, "движений");
-        ValidateImportSettings(settings.Stock, "остатков");
-        ValidateImportSettings(settings.Branch, "филиалов");
-        ValidateImportSettings(settings.Unit, "единиц измерения");
-        ValidateImportSettings(settings.ProductGroup, "групп товаров");
-        ValidateImportSettings(settings.ProductCategory, "категорий товаров");
+        ValidateImportSettings(settings.Import);
 
         if (settings.Analysis.HistoryDays < 7 || settings.Analysis.HistoryDays > 3 * 366)
         {
@@ -185,48 +125,79 @@ public class SettingsController : ControllerBase
         }
     }
 
-    private void ValidateImportSettings(
-        ImportSettings settings,
-        string name)
+    private void ValidateImportSettings(ImportSettings settings)
     {
+        if (!ImportSourceTypes.IsValid(settings.SourceType))
+        {
+            throw new ArgumentException("Источник импорта: File (файл) или Folder (каталог).");
+        }
+
+        if (!ImportAfterActions.IsValid(settings.AfterImport))
+        {
+            throw new ArgumentException("Действие после загрузки: Keep, Move или Delete.");
+        }
+
+        if (ImportModes.Normalize(settings.DefaultMode) is not (ImportModes.Full or ImportModes.Merge))
+        {
+            throw new ArgumentException("Режим по умолчанию: Full (замена) или Merge (обновление).");
+        }
+
+        if (settings.CsvDelimiter is not ("Auto" or ";" or "," or "\\t" or "|"))
+        {
+            throw new ArgumentException("Разделитель CSV: Auto, «;», «,», «\\t» или «|».");
+        }
+
+        if (settings.Encoding is not ("Auto" or "utf-8" or "windows-1251"))
+        {
+            throw new ArgumentException("Кодировка: Auto, utf-8 или windows-1251.");
+        }
+
+        var unknown = settings.Sections.Where(x => Services.Import.ImportSections.Resolve(x) is null).ToList();
+
+        if (unknown.Count > 0)
+        {
+            throw new ArgumentException($"Неизвестные разделы импорта: {string.Join(", ", unknown)}.");
+        }
+
+        settings.Sections = settings.Sections.Select(x => Services.Import.ImportSections.Resolve(x)!).Distinct().ToList();
+
+        foreach (var key in settings.FileNames.Keys.ToList())
+        {
+            if (Services.Import.ImportSections.Resolve(key) is null)
+            {
+                throw new ArgumentException($"Имена файлов: неизвестный раздел «{key}».");
+            }
+
+            if (string.IsNullOrWhiteSpace(settings.FileNames[key]))
+            {
+                settings.FileNames.Remove(key);
+            }
+        }
+
         if (settings.Schedule.RepeatIntervalSeconds <= 0)
         {
-            throw new ArgumentException(
-                $"Интервал повтора импорта {name} должен быть больше нуля.");
+            throw new ArgumentException("Интервал повтора импорта должен быть больше нуля.");
         }
 
         if (settings.Schedule.StartTime > settings.Schedule.EndTime)
         {
-            throw new ArgumentException(
-                $"Время начала импорта {name} не может быть позже времени окончания.");
+            throw new ArgumentException("Время начала импорта не может быть позже времени окончания.");
         }
 
         if (settings.Schedule.MaxAttempts <= 0)
         {
-            throw new ArgumentException(
-                $"Количество попыток импорта {name} должно быть больше нуля.");
+            throw new ArgumentException("Количество попыток импорта должно быть больше нуля.");
         }
 
-        if (!string.IsNullOrWhiteSpace(settings.FilePath))
+        if (!string.IsNullOrWhiteSpace(settings.Path))
         {
-            ImportPathGuard.Check(settings.FilePath, _configuration);
+            ImportPathGuard.Check(settings.Path, _configuration);
+        }
+        else if (settings.IsEnabled)
+        {
+            throw new ArgumentException("Для импорта по расписанию укажите путь к файлу или каталогу.");
         }
     }
-}
-
-public static class ImportNames
-{
-    public static string Name(string entityType) => entityType switch
-    {
-        "Product" => "Товары",
-        "Flow" => "Движения",
-        "Stock" => "Остатки",
-        "Branch" => "Филиалы",
-        "Unit" => "Единицы измерения",
-        "ProductGroup" => "Группы товаров",
-        "ProductCategory" => "Категории товаров",
-        _ => entityType
-    };
 }
 
 /// <summary>
@@ -239,7 +210,7 @@ public static class ImportPathGuard
     {
         if (string.IsNullOrWhiteSpace(filePath))
         {
-            throw new ArgumentException("Не указан путь к файлу импорта.");
+            throw new ArgumentException("Не указан путь к файлу или каталогу импорта.");
         }
 
         var root = configuration["Import:AllowedRootPath"];
@@ -254,9 +225,9 @@ public static class ImportPathGuard
         var fullPath = Path.GetFullPath(filePath);
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-        if (!fullPath.StartsWith(fullRoot, comparison))
+        if (!(fullPath + Path.DirectorySeparatorChar).StartsWith(fullRoot, comparison))
         {
-            throw new ArgumentException($"Файл импорта должен находиться в каталоге {root}.");
+            throw new ArgumentException($"Файл или каталог импорта должен находиться в каталоге {root}.");
         }
     }
 }
