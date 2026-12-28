@@ -1,4 +1,4 @@
-﻿namespace DataAPI.Common
+namespace DataAPI.Common
 {
     public static class CacheKeys
     {
@@ -8,6 +8,8 @@
         public const string Recommendations = "recommendations";
         public const string Branches = "branches";
         public const string Units = "units";
+        public const string ProductGroups = "product-groups";
+        public const string ProductCategories = "product-categories";
 
         public static string All(string entity) => $"{entity}:all";
 

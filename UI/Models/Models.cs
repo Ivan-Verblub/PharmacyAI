@@ -1,4 +1,4 @@
-﻿namespace UI.Models;
+namespace UI.Models;
 
 public class Product
 {
@@ -10,6 +10,42 @@ public class Product
     public string? PurchaseUnitId { get; set; }
     public int PurchaseUnitRatio { get; set; } = 1;
     public int MinPurchaseQuantity { get; set; }
+    public string? GroupId { get; set; }
+    public string? CategoryId { get; set; }
+    public decimal Price { get; set; }
+}
+
+/// <summary>Группа товаров (элемент иерархии).</summary>
+public class ProductGroup
+{
+    public string Id { get; set; } = string.Empty;
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string? ParentId { get; set; }
+    public int SortOrder { get; set; }
+}
+
+/// <summary>Узел дерева групп с уровнем, полным путём и числом товаров.</summary>
+public class ProductGroupNode
+{
+    public string Id { get; set; } = string.Empty;
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string? ParentId { get; set; }
+    public int SortOrder { get; set; }
+    public int Level { get; set; }
+    public string Path { get; set; } = string.Empty;
+    public int ProductCount { get; set; }
+    public int TotalProductCount { get; set; }
+}
+
+/// <summary>Категория товаров (плоский классификатор).</summary>
+public class ProductCategory
+{
+    public string Id { get; set; } = string.Empty;
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
 }
 
 public class MeasureUnit
@@ -73,6 +109,7 @@ public class Recommendation
     public DateTime? PurchaseFrom { get; set; }
     public DateTime? PurchaseTo { get; set; }
     public string PurchasePeriod { get; set; } = string.Empty;
+    public bool HasCalculation { get; set; }
 
     public bool MinPurchaseApplied =>
         MinPurchaseQuantity > 0 && CalculatedQuantity < MinPurchaseQuantity;
@@ -117,6 +154,8 @@ public class RecommendationAnalysisRequest
     public DateTime? AnalysisFrom { get; set; }
     public DateTime? AnalysisTo { get; set; }
     public List<string> BranchIds { get; set; } = [];
+    public List<string> GroupIds { get; set; } = [];
+    public List<string> CategoryIds { get; set; } = [];
 }
 
 public class AnalysisSettings
@@ -124,26 +163,23 @@ public class AnalysisSettings
     public int HistoryDays { get; set; } = 90;
     public double ServiceLevelZ { get; set; } = 1.65;
     public string DefaultPurchasePeriod { get; set; } = "Month";
+
+    /// <summary>All — расчёт видят все пользователи; Editors — только администраторы и менеджеры.</summary>
+    public string CalculationVisibility { get; set; } = "All";
 }
 
 public class IntegrationSettings
 {
-    public AiSettings Ai { get; set; } = new();
     public AnalysisSettings Analysis { get; set; } = new();
+    public AnomalySettings Anomalies { get; set; } = new();
+    public AbcXyzSettings AbcXyz { get; set; } = new();
     public ImportSettings Product { get; set; } = new();
+    public ImportSettings ProductGroup { get; set; } = new();
+    public ImportSettings ProductCategory { get; set; } = new();
     public ImportSettings Flow { get; set; } = new();
     public ImportSettings Stock { get; set; } = new();
     public ImportSettings Branch { get; set; } = new();
     public ImportSettings Unit { get; set; } = new();
-}
-
-public class AiSettings
-{
-    public string Provider { get; set; } = "OpenAI";
-    public string ApiKey { get; set; } = string.Empty;
-    public string Model { get; set; } = "gpt-4o-mini";
-    public string BaseUrl { get; set; } = "https://api.openai.com/v1/";
-    public int TimeoutSeconds { get; set; } = 60;
 }
 
 public class ImportSettings

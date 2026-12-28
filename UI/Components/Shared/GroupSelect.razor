@@ -1,0 +1,86 @@
+@using UI.Models
+
+<div>
+    @if (!string.IsNullOrWhiteSpace(Label))
+    {
+        <label class="form-label">@Label</label>
+    }
+
+    <select class="form-select"
+            value="@Value"
+            @onchange="OnChangedAsync">
+        <option value="">@EmptyText</option>
+
+        @if (IncludeNoGroup)
+        {
+            <option value="@NoGroupValue">— Без группы —</option>
+        }
+
+        @foreach (var node in Groups)
+        {
+            if (node.Id == ExcludeId || (ExcludeId is not null && IsDescendant(node)))
+            {
+                continue;
+            }
+
+            <option value="@node.Id">@Indent(node.Level)@node.Name@(ShowCounts ? $" ({node.TotalProductCount})" : string.Empty)</option>
+        }
+    </select>
+</div>
+
+@code {
+    /// <summary>Значение фильтра «без группы» (как в API).</summary>
+    public const string NoGroupValue = "-";
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<ProductGroupNode> Groups { get; set; } = [];
+
+    [Parameter]
+    public string Value { get; set; } = string.Empty;
+
+    [Parameter]
+    public EventCallback<string> ValueChanged { get; set; }
+
+    [Parameter]
+    public string Label { get; set; } = "Группа";
+
+    [Parameter]
+    public string EmptyText { get; set; } = "Все группы";
+
+    [Parameter]
+    public bool IncludeNoGroup { get; set; }
+
+    [Parameter]
+    public bool ShowCounts { get; set; }
+
+    /// <summary>Скрыть группу и её подгруппы (при выборе родителя для самой группы).</summary>
+    [Parameter]
+    public string? ExcludeId { get; set; }
+
+    private static string Indent(int level) => level <= 0 ? string.Empty : new string('\u00A0', level * 4) + "└ ";
+
+    private bool IsDescendant(ProductGroupNode node)
+    {
+        var parentId = node.ParentId;
+        var guard = 0;
+
+        while (parentId is not null && guard++ < 64)
+        {
+            if (parentId == ExcludeId)
+            {
+                return true;
+            }
+
+            parentId = Groups.FirstOrDefault(x => x.Id == parentId)?.ParentId;
+        }
+
+        return false;
+    }
+
+    private async Task OnChangedAsync(ChangeEventArgs args)
+    {
+        Value = args.Value?.ToString() ?? string.Empty;
+
+        await ValueChanged.InvokeAsync(Value);
+    }
+}

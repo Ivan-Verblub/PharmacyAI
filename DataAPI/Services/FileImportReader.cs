@@ -1,4 +1,4 @@
-﻿using DataAPI.Models;
+using DataAPI.Models;
 using System.Globalization;
 using System.Text.Json;
 using System.Xml.Serialization;
@@ -24,7 +24,53 @@ public class FileImportReader
                 ? null
                 : GetValue(x, "PurchaseUnitId"),
             PurchaseUnitRatio = Math.Max(1, GetInt(x, "PurchaseUnitRatio")),
-            MinPurchaseQuantity = Math.Max(0, GetInt(x, "MinPurchaseQuantity"))
+            MinPurchaseQuantity = Math.Max(0, GetInt(x, "MinPurchaseQuantity")),
+            GroupId = GetOptional(x, "GroupId"),
+            CategoryId = GetOptional(x, "CategoryId"),
+            Price = Math.Max(0, GetDecimal(x, "Price"))
+        }).ToList();
+    }
+
+    /// <summary>Группы товаров: Id, Code, Name, ParentId, SortOrder.</summary>
+    public async Task<List<ProductGroup>> ReadProductGroupsAsync(
+        ImportSettings settings,
+        CancellationToken cancellationToken)
+    {
+        var rows = await ReadRowsAsync(settings, cancellationToken);
+
+        var groups = rows.Select(x => new ProductGroup
+        {
+            Id = GetValue(x, "Id"),
+            Code = GetValue(x, "Code"),
+            Name = GetValue(x, "Name"),
+            ParentId = GetOptional(x, "ParentId"),
+            SortOrder = GetInt(x, "SortOrder")
+        }).ToList();
+
+        var ids = groups.Select(x => x.Id).ToHashSet();
+
+        // Ссылка на отсутствующую в файле или на саму себя группу — группа верхнего уровня.
+        foreach (var group in groups.Where(g => g.ParentId is not null && (g.ParentId == g.Id || !ids.Contains(g.ParentId))))
+        {
+            group.ParentId = null;
+        }
+
+        return groups;
+    }
+
+    /// <summary>Категории товаров: Id, Code, Name, Description.</summary>
+    public async Task<List<ProductCategory>> ReadProductCategoriesAsync(
+        ImportSettings settings,
+        CancellationToken cancellationToken)
+    {
+        var rows = await ReadRowsAsync(settings, cancellationToken);
+
+        return rows.Select(x => new ProductCategory
+        {
+            Id = GetValue(x, "Id"),
+            Code = GetValue(x, "Code"),
+            Name = GetValue(x, "Name"),
+            Description = GetValue(x, "Description")
         }).ToList();
     }
 
@@ -227,6 +273,27 @@ public class FileImportReader
     {
         return int.TryParse(GetValue(row, key), out var value)
             ? value
+            : 0;
+    }
+
+    private static string? GetOptional(
+        Dictionary<string, string> row,
+        string key)
+    {
+        var value = GetValue(row, key).Trim();
+
+        return value.Length == 0 ? null : value;
+    }
+
+    /// <summary>Число с точкой или запятой в качестве десятичного разделителя.</summary>
+    private static decimal GetDecimal(
+        Dictionary<string, string> row,
+        string key)
+    {
+        var value = GetValue(row, key).Trim().Replace(" ", string.Empty).Replace(',', '.');
+
+        return decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var result)
+            ? result
             : 0;
     }
 

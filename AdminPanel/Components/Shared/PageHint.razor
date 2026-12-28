@@ -1,0 +1,31 @@
+@* Краткая подсказка «Как пользоваться» под заголовком страницы.
+   Свёрнута по умолчанию: видна одна строка, по щелчку раскрываются шаги. *@
+
+<details class="page-hint" open="@Open">
+    <summary>
+        <span class="page-hint-icon" aria-hidden="true">?</span>
+        <span class="page-hint-title">Как пользоваться:</span>
+        <span class="page-hint-summary">@Summary</span>
+    </summary>
+
+    @if (ChildContent is not null)
+    {
+        <ul class="page-hint-steps">
+            @ChildContent
+        </ul>
+    }
+</details>
+
+@code {
+    /// <summary>Одна фраза — назначение страницы.</summary>
+    [Parameter, EditorRequired]
+    public string Summary { get; set; } = string.Empty;
+
+    /// <summary>Шаги в виде элементов &lt;li&gt;.</summary>
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>Показывать раскрытой при открытии страницы.</summary>
+    [Parameter]
+    public bool Open { get; set; }
+}

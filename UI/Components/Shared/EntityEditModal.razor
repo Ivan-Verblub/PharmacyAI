@@ -1,4 +1,4 @@
-﻿@typeparam TItem
+@typeparam TItem
 
 <Modal @ref="modal"
        Title="@Title"
@@ -23,12 +23,14 @@
             Отмена
         </Button>
 
+        <AuthorizeView Roles="Administrator,Manager">
         <Button Color="ButtonColor.Success"
                 Type="ButtonType.Button"
                 Disabled="@IsSaving"
                 @onclick="SaveAsync">
             @(IsSaving ? "Сохранение..." : "Сохранить")
         </Button>
+        </AuthorizeView>
     </FooterTemplate>
 
 </Modal>

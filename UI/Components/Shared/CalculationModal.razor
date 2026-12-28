@@ -1,0 +1,198 @@
+@using BlazorBootstrap
+@using System.Globalization
+@inject ApiClient Api
+
+<Modal @ref="modal"
+       Title="Как рассчитана рекомендация"
+       Size="ModalSize.ExtraLarge"
+       IsScrollable="true">
+    <BodyTemplate>
+        @if (loading)
+        {
+            <div class="text-muted">Загрузка расчёта…</div>
+        }
+        else if (errorMessage is not null)
+        {
+            <div class="alert alert-warning mb-0">@errorMessage</div>
+        }
+        else if (response is not null)
+        {
+            var calc = response.Calculation;
+
+            @if (calc is null)
+            {
+                <div class="alert alert-info">
+                    Подробный расчёт для этой рекомендации не сохранён: она создана до появления
+                    пошагового расчёта или добавлена вручную. Выполните анализ заново.
+                </div>
+
+                <div class="calc-reason">@response.Reason</div>
+            }
+            else
+            {
+                <div class="calc-header mb-3">
+                    <div class="fs-5 fw-semibold">@calc.ProductName</div>
+                    <div class="text-muted small">
+                        Филиал: @calc.BranchName
+                        @if (!string.IsNullOrWhiteSpace(calc.GroupPath))
+                        {
+                            <span> · Группа: @calc.GroupPath</span>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(calc.CategoryName))
+                        {
+                            <span> · Категория: @calc.CategoryName</span>
+                        }
+                    </div>
+                    <div class="text-muted small">
+                        Анализ: @Period(calc.AnalysisFrom, calc.AnalysisTo) · Закупка: @Period(calc.PurchaseFrom, calc.PurchaseTo)
+                    </div>
+                </div>
+
+                <div class="calc-result mb-3">
+                    <div>
+                        <div class="text-muted small">Расчётное количество</div>
+                        <div class="fs-4 fw-semibold">@calc.CalculatedTotal @calc.UnitName</div>
+                    </div>
+                    <div>
+                        <div class="text-muted small">Итоговая рекомендация</div>
+                        <div class="fs-4 fw-semibold text-primary">@response.Quantity @calc.UnitName</div>
+                    </div>
+                </div>
+
+                <h6 class="mt-3">Исходные данные</h6>
+                <table class="table table-sm calc-inputs">
+                    <tbody>
+                        @foreach (var input in calc.Inputs)
+                        {
+                            <tr>
+                                <td class="text-muted">@input.Title</td>
+                                <td class="calc-symbol">@input.Symbol</td>
+                                <td class="fw-semibold">@input.Value</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+
+                <h6 class="mt-3">Шаги расчёта</h6>
+                <ol class="calc-steps">
+                    @foreach (var step in calc.Steps)
+                    {
+                        <li class="calc-step @(step.Applied ? string.Empty : "calc-step-skipped")">
+                            <div class="d-flex justify-content-between gap-2">
+                                <span class="fw-semibold">@step.Title</span>
+                                @if (!step.Applied)
+                                {
+                                    <span class="badge text-bg-light">справочно / не применено</span>
+                                }
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(step.Formula))
+                            {
+                                <div class="calc-formula">@step.Formula</div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(step.Substitution))
+                            {
+                                <div class="calc-substitution">= @step.Substitution</div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(step.Result))
+                            {
+                                <div class="calc-step-result">→ @step.Result</div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(step.Note))
+                            {
+                                <div class="small text-muted">@step.Note</div>
+                            }
+                        </li>
+                    }
+                </ol>
+
+                @if (calc.Anomalies.Count > 0)
+                {
+                    <h6 class="mt-3">Исключённые аномальные продажи</h6>
+                    <table class="table table-sm">
+                        <thead>
+                            <tr>
+                                <th>Дата</th>
+                                <th class="text-end">Продано</th>
+                                <th class="text-end">Учтено</th>
+                                <th>Основание</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var anomaly in calc.Anomalies)
+                            {
+                                <tr>
+                                    <td>@anomaly.Date.ToString("dd.MM.yyyy")</td>
+                                    <td class="text-end">@anomaly.Quantity</td>
+                                    <td class="text-end">@anomaly.Replacement</td>
+                                    <td>@(anomaly.Manual ? "отмечено вручную" : "выявлено автоматически")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+
+                @if (calc.Notes.Count > 0)
+                {
+                    <h6 class="mt-3">Примечания</h6>
+                    <ul class="small">
+                        @foreach (var note in calc.Notes)
+                        {
+                            <li>@note</li>
+                        }
+                    </ul>
+                }
+
+                <h6 class="mt-3">Обоснование</h6>
+                <div class="calc-reason">@response.Reason</div>
+
+                <div class="small text-muted mt-3">
+                    Описание всех формул и параметров — на странице <a href="methodology">«Методика расчёта»</a>.
+                </div>
+            }
+        }
+    </BodyTemplate>
+
+    <FooterTemplate>
+        <Button Color="ButtonColor.Secondary" @onclick="HideAsync">Закрыть</Button>
+    </FooterTemplate>
+</Modal>
+
+@code {
+    private Modal modal = default!;
+    private RecommendationCalculationResponse? response;
+    private bool loading;
+    private string? errorMessage;
+
+    public async Task ShowAsync(string recommendationId)
+    {
+        loading = true;
+        errorMessage = null;
+        response = null;
+
+        await modal.ShowAsync();
+
+        try
+        {
+            response = await Api.GetCalculationAsync(recommendationId);
+
+            if (response is null)
+            {
+                errorMessage = "Рекомендация не найдена. Возможно, анализ был выполнен заново.";
+            }
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task HideAsync() => await modal.HideAsync();
+
+    private static string Period(DateTime? from, DateTime? to) =>
+        from is null || to is null ? "—" : $"{from:dd.MM.yyyy}–{to:dd.MM.yyyy}";
+}

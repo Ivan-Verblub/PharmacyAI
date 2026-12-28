@@ -1,0 +1,37 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject ClientTime ClientTime
+@inject IJSRuntime JS
+
+<div class="d-flex app-shell">
+    <NavMenu />
+
+    <main class="flex-grow-1 app-main">
+        <CascadingValue Name="TimeOffset" Value="ClientTime.OffsetMinutes">
+            @Body
+        </CascadingValue>
+    </main>
+</div>
+
+@code {
+    protected override void OnInitialized() => ClientTime.Changed += OnTimeChanged;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !ClientTime.IsKnown)
+        {
+            try
+            {
+                ClientTime.SetOffset(await JS.InvokeAsync<int>("adminPanel.utcOffset"));
+            }
+            catch (JSException)
+            {
+                // Остаётся часовой пояс сервера.
+            }
+        }
+    }
+
+    private void OnTimeChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => ClientTime.Changed -= OnTimeChanged;
+}

@@ -1,0 +1,326 @@
+@page "/organizations"
+@inject AdminApi Api
+@inject NavigationManager Navigation
+
+<PageTitle>Организации — Админ-панель</PageTitle>
+
+<h1>Организации</h1>
+
+<PageHint Summary="создание и изменение организаций, между которыми разделены данные.">
+    <li>«Добавить» создаёт организацию: ИНН, КПП, наименование, вид лица, тариф и контакты.</li>
+    <li>«Изменить» открывает карточку; снятый флажок «Активна» запрещает вход всем пользователям организации.</li>
+    <li>«Добавить контакт» добавляет телефон, почту, адрес, сайт или контактное лицо, ✕ удаляет контакт.</li>
+    <li>«Удалить» после подтверждения удаляет организацию вместе с пользователями и всеми данными.</li>
+</PageHint>
+
+<div class="toolbar">
+    <input class="form-control w-auto"
+           placeholder="Поиск по наименованию или ИНН"
+           @bind="search"
+           @bind:after="LoadAsync" />
+
+    <button class="btn btn-primary" @onclick="OpenCreate">Добавить</button>
+</div>
+
+@if (errorMessage is not null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+<div class="card">
+    <div class="table-responsive">
+        <table class="table table-hover table-brand table-admin mb-0">
+            <thead>
+                <tr>
+                    <th>Наименование</th>
+                    <th>ИНН</th>
+                    <th>КПП</th>
+                    <th>Вид лица</th>
+                    <th>Тариф</th>
+                    <th>Контакты</th>
+                    <th class="text-end">Пользователей</th>
+                    <th>Активна</th>
+                    <th>Создана</th>
+                    <th class="col-actions"></th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (items.Count == 0)
+                {
+                    <tr>
+                        <td colspan="10" class="text-center text-muted py-4">@(loading ? "Загрузка..." : "Организации не найдены")</td>
+                    </tr>
+                }
+
+                @foreach (var o in items)
+                {
+                    <tr class="@(o.IsActive ? null : "text-muted")">
+                        <td class="fw-medium">@o.Name</td>
+                        <td>@o.Inn</td>
+                        <td>@(string.IsNullOrEmpty(o.Kpp) ? "—" : o.Kpp)</td>
+                        <td>@Names.LegalFormName(o.LegalForm)</td>
+                        <td>@o.Tariff</td>
+                        <td class="small">
+                            @foreach (var c in o.Contacts.Take(3))
+                            {
+                                <div>@Names.Contact(c.Kind): @c.Value</div>
+                            }
+                            @if (o.Contacts.Count > 3)
+                            {
+                                <div class="text-muted">ещё @(o.Contacts.Count - 3)</div>
+                            }
+                        </td>
+                        <td class="text-end">
+                            <a href="@($"users?organizationId={o.Id}")">@o.UserCount</a>
+                        </td>
+                        <td>
+                            @if (o.IsActive)
+                            {
+                                <span class="badge bg-success">Да</span>
+                            }
+                            else
+                            {
+                                <span class="badge bg-secondary">Нет</span>
+                            }
+                        </td>
+                        <td><LocalTime Value="o.CreatedAt" Format="dd.MM.yyyy" /></td>
+                        <td class="col-actions">
+                            <button class="btn btn-sm btn-outline-primary me-1" @onclick="() => OpenEdit(o)">Изменить</button>
+                            <button class="btn btn-sm btn-outline-danger" @onclick="() => AskDelete(o)">Удалить</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<Modal @bind-Visible="editVisible" Title="@(editId is null ? "Новая организация" : "Организация")" Size="lg">
+    <Body>
+        @if (editError is not null)
+        {
+            <div class="alert alert-danger small">@editError</div>
+        }
+
+        <div class="row g-3">
+            <div class="col-12">
+                <label class="form-label">Наименование</label>
+                <input class="form-control" @bind="form.Name" maxlength="300" />
+            </div>
+
+            <div class="col-md-4">
+                <label class="form-label">Вид лица</label>
+                <select class="form-select" @bind="form.LegalForm">
+                    @foreach (var lf in Enum.GetValues<LegalForm>())
+                    {
+                        <option value="@lf">@Names.LegalFormName(lf)</option>
+                    }
+                </select>
+            </div>
+
+            <div class="col-md-4">
+                <label class="form-label">ИНН</label>
+                <input class="form-control" @bind="form.Inn" maxlength="12" inputmode="numeric" />
+                <div class="form-text">@(form.LegalForm == LegalForm.Legal ? "10 цифр" : "12 цифр")</div>
+            </div>
+
+            <div class="col-md-4">
+                <label class="form-label">КПП</label>
+                <input class="form-control" @bind="form.Kpp" maxlength="9" inputmode="numeric"
+                       disabled="@(form.LegalForm == LegalForm.Individual)" />
+                <div class="form-text">@(form.LegalForm == LegalForm.Legal ? "9 цифр" : "Не заполняется")</div>
+            </div>
+
+            <div class="col-md-8">
+                <label class="form-label">Тариф</label>
+                <input class="form-control" @bind="form.Tariff" maxlength="100" />
+            </div>
+
+            <div class="col-md-4 d-flex align-items-end">
+                <div class="form-check form-switch mb-2">
+                    <input class="form-check-input" type="checkbox" id="orgActive" @bind="form.IsActive" />
+                    <label class="form-check-label" for="orgActive">Активна</label>
+                </div>
+            </div>
+
+            @if (editId is not null && !form.IsActive)
+            {
+                <div class="col-12">
+                    <div class="alert alert-warning small mb-0">
+                        Пользователи неактивной организации не смогут войти, их открытые сеансы будут завершены,
+                        импорт по расписанию будет остановлен.
+                    </div>
+                </div>
+            }
+
+            <div class="col-12">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <label class="form-label mb-0">Контактная информация</label>
+                    <button class="btn btn-sm btn-outline-primary" @onclick="AddContact">Добавить контакт</button>
+                </div>
+
+                @if (form.Contacts.Count == 0)
+                {
+                    <div class="text-muted small">Контакты не указаны</div>
+                }
+
+                @foreach (var contact in form.Contacts)
+                {
+                    <div class="d-flex gap-2 mb-2 contact-row">
+                        <select class="form-select" @bind="contact.Kind">
+                            @foreach (var kind in Names.ContactKinds)
+                            {
+                                <option value="@kind">@Names.Contact(kind)</option>
+                            }
+                        </select>
+                        <input class="form-control" @bind="contact.Value" maxlength="500" placeholder="Представление" />
+                        <button class="btn btn-outline-danger" title="Удалить контакт" @onclick="() => form.Contacts.Remove(contact)">✕</button>
+                    </div>
+                }
+            </div>
+        </div>
+    </Body>
+    <Footer>
+        <button class="btn btn-secondary" disabled="@saving" @onclick="() => editVisible = false">Отмена</button>
+        <button class="btn btn-primary" disabled="@saving" @onclick="SaveAsync">Сохранить</button>
+    </Footer>
+</Modal>
+
+<ConfirmDialog @bind-Visible="deleteVisible"
+               Title="Удаление организации"
+               Message="@($"Удалить организацию «{toDelete?.Name}» (ИНН {toDelete?.Inn})?")"
+               Warning="Будут удалены все пользователи организации и все её данные: филиалы, товары, движения, остатки, рекомендации и настройки. Действие нельзя отменить. Чтобы временно закрыть доступ, снимите признак «Активна»."
+               OnConfirm="DeleteAsync" />
+
+@code {
+    private List<OrganizationDto> items = [];
+    private string? search;
+    private bool loading;
+    private string? errorMessage;
+
+    private bool editVisible;
+    private Guid? editId;
+    private OrganizationRequest form = new();
+    private string? editError;
+    private bool saving;
+
+    private bool deleteVisible;
+    private OrganizationDto? toDelete;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        loading = true;
+        errorMessage = null;
+
+        try
+        {
+            items = await Api.GetOrganizationsAsync(search);
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void OpenCreate()
+    {
+        editId = null;
+        editError = null;
+        form = new OrganizationRequest { Contacts = [new ContactDto { Kind = ContactKind.Phone }] };
+        editVisible = true;
+    }
+
+    private void OpenEdit(OrganizationDto o)
+    {
+        editId = o.Id;
+        editError = null;
+        form = new OrganizationRequest
+        {
+            Inn = o.Inn,
+            Kpp = o.Kpp,
+            Name = o.Name,
+            LegalForm = o.LegalForm,
+            IsActive = o.IsActive,
+            Tariff = o.Tariff,
+            Contacts = o.Contacts.Select(c => new ContactDto { Kind = c.Kind, Value = c.Value }).ToList()
+        };
+        editVisible = true;
+    }
+
+    private void AddContact() => form.Contacts.Add(new ContactDto { Kind = ContactKind.Phone });
+
+    private async Task SaveAsync()
+    {
+        editError = null;
+
+        if (string.IsNullOrWhiteSpace(form.Name))
+        {
+            editError = "Укажите наименование.";
+            return;
+        }
+
+        if (form.LegalForm == LegalForm.Individual)
+        {
+            form.Kpp = string.Empty;
+        }
+
+        form.Contacts = form.Contacts.Where(c => !string.IsNullOrWhiteSpace(c.Value)).ToList();
+
+        saving = true;
+
+        try
+        {
+            if (editId is null)
+            {
+                await Api.CreateOrganizationAsync(form);
+            }
+            else
+            {
+                await Api.UpdateOrganizationAsync(editId.Value, form);
+            }
+
+            editVisible = false;
+            await LoadAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            editError = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private void AskDelete(OrganizationDto o)
+    {
+        toDelete = o;
+        deleteVisible = true;
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (toDelete is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await Api.DeleteOrganizationAsync(toDelete.Id);
+            deleteVisible = false;
+            await LoadAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            deleteVisible = false;
+            errorMessage = ex.Message;
+        }
+    }
+}

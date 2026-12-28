@@ -11,21 +11,25 @@ namespace DataAPI.Services;
 /// Импорт справочников и регистров из файлов. Таблица полностью заменяется
 /// содержимым файла в одной транзакции: если чтение файла или запись
 /// завершились ошибкой, прежние данные остаются без изменений.
+/// Заменяются только данные организации текущего пользователя (или задания планировщика).
 /// </summary>
 public class DataImportService
 {
     private readonly PharmacyDbContext _db;
     private readonly FileImportReader _reader;
     private readonly IDataCache _cache;
+    private readonly ITenantContext _tenant;
 
     public DataImportService(
         PharmacyDbContext db,
         FileImportReader reader,
-        IDataCache cache)
+        IDataCache cache,
+        ITenantContext tenant)
     {
         _db = db;
         _reader = reader;
         _cache = cache;
+        _tenant = tenant;
     }
 
     public async Task<int> ImportAsync(
@@ -39,6 +43,16 @@ public class DataImportService
             "Product" => await ReplaceAllAsync(
                 await _reader.ReadProductsAsync(settings, cancellationToken),
                 CacheKeys.Products,
+                cancellationToken),
+
+            "ProductGroup" => await ReplaceAllAsync(
+                await _reader.ReadProductGroupsAsync(settings, cancellationToken),
+                CacheKeys.ProductGroups,
+                cancellationToken),
+
+            "ProductCategory" => await ReplaceAllAsync(
+                await _reader.ReadProductCategoriesAsync(settings, cancellationToken),
+                CacheKeys.ProductCategories,
                 cancellationToken),
 
             "Flow" => await ReplaceAllAsync(
@@ -75,8 +89,10 @@ public class DataImportService
         string cacheEntity,
         CancellationToken cancellationToken,
         bool restoreDefaults = false)
-        where T : class, IEntity
+        where T : class, ITenantEntity
     {
+        var organizationId = _tenant.RequireOrganizationId();
+
         foreach (var item in source)
         {
             if (string.IsNullOrWhiteSpace(item.Id))
@@ -96,7 +112,10 @@ public class DataImportService
 
         await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
 
-        await set.ExecuteDeleteAsync(cancellationToken);
+        // Глобальный фильтр ограничивает удаление организацией текущего пользователя;
+        // условие продублировано явно для надёжности.
+        await set.Where(x => x.OrganizationId == organizationId)
+            .ExecuteDeleteAsync(cancellationToken);
 
         _db.ChangeTracker.AutoDetectChangesEnabled = false;
 
@@ -117,14 +136,14 @@ public class DataImportService
             var connection = (NpgsqlConnection)_db.Database.GetDbConnection();
             var npgsqlTransaction = (NpgsqlTransaction)transaction.GetDbTransaction();
 
-            await DatabaseInitializer.SeedDefaultsAsync(connection, npgsqlTransaction, cancellationToken);
+            await DatabaseInitializer.SeedDefaultsAsync(connection, npgsqlTransaction, organizationId, cancellationToken);
         }
 
         await transaction.CommitAsync(cancellationToken);
 
         _cache.Invalidate(cacheEntity);
 
-        if (cacheEntity == CacheKeys.Units)
+        if (cacheEntity is CacheKeys.Units or CacheKeys.ProductGroups or CacheKeys.ProductCategories)
         {
             _cache.Invalidate(CacheKeys.Products);
         }

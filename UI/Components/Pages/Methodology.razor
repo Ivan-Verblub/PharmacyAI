@@ -1,0 +1,182 @@
+@page "/methodology"
+@rendermode InteractiveServer
+@using UI.Models
+@using System.Globalization
+@inject ApiClient Api
+
+<PageTitle>Методика расчёта</PageTitle>
+
+<h1>Методика расчёта</h1>
+
+<PageHint Summary="справка по формулам расчёта закупок, аномалий и ABC/XYZ.">
+    <li>Страница только для чтения: в скобках указаны текущие параметры вашей организации.</li>
+    <li>Параметры меняются на странице «Настройки», расчёт конкретной рекомендации — по кнопке «Формула» в списке рекомендаций.</li>
+</PageHint>
+
+<p class="text-muted">
+    Описание формул, по которым рассчитываются рекомендации по закупке, выявляются аномальные продажи
+    и строится ABC/XYZ-анализ. В скобках — текущие значения параметров организации
+    (меняются на странице <a href="settings">«Настройки»</a>). Конкретный расчёт по каждой рекомендации
+    открывается кнопкой «Формула» в списке рекомендаций.
+</p>
+
+<div class="card mb-4">
+    <div class="card-header fw-semibold">1. Исключение аномальных продаж</div>
+    <div class="card-body">
+        <p>
+            Для каждого товара в каждом филиале берутся дневные продажи Dᵢ за период анализа.
+            По дням с продажами считаются медиана и робастный разброс — они не чувствительны к единичным всплескам.
+        </p>
+        <div class="calc-formula">Me = медиана(Dᵢ),  MAD = медиана(|Dᵢ − Me|),  s = 1,4826 × MAD</div>
+        <div class="calc-formula">Если MAD = 0: s = 1,2533 × среднее(|Dᵢ − Me|)</div>
+        <div class="calc-formula">U = max(Me + p × s; Me × m)</div>
+        <div class="calc-formula">Оценка zᵢ = (Dᵢ − Me) / s; день аномальный, если Dᵢ &gt; U</div>
+        <div class="calc-formula">D′ᵢ = ⌊U⌋ (или Me — по настройке), если день аномальный; иначе D′ᵢ = Dᵢ</div>
+        <ul class="small mt-2 mb-0">
+            <li>p — порог отклонения (@Num(s.Anomalies.Threshold)), m — минимальная кратность к медиане (@Num(s.Anomalies.MinRatio)).</li>
+            <li>Автоматическое выявление выполняется при не менее @s.Anomalies.MinSalesDays днях с продажами
+                (@(s.Anomalies.Enabled ? "включено" : "отключено")); замена — @(s.Anomalies.Treatment == "Median" ? "медианой" : "верхней границей U").</li>
+            <li>Ручное решение пользователя важнее автоматического: «Исключить» заменяет продажи дня, «Учитывать» оставляет их как есть.</li>
+            <li>Скорректированный ряд D′ используется во всех дальнейших шагах прогноза и в ABC/XYZ-анализе
+                (@(s.Anomalies.ApplyToAbcXyz ? "по умолчанию включено" : "по умолчанию отключено")).</li>
+        </ul>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header fw-semibold">2. Рекомендация по закупке</div>
+    <div class="card-body">
+        <table class="table table-sm methodology-table">
+            <thead>
+                <tr>
+                    <th>Шаг</th>
+                    <th>Формула</th>
+                    <th>Пояснение</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>Средний дневной спрос</td>
+                    <td class="calc-formula-inline">d̄ = ΣD′ / N</td>
+                    <td>N — дней в периоде анализа (по умолчанию @s.Analysis.HistoryDays), включая дни без продаж.</td>
+                </tr>
+                <tr>
+                    <td>Разброс спроса</td>
+                    <td class="calc-formula-inline">σ = √(Σ(D′ᵢ − d̄)² / (N − 1))</td>
+                    <td>Стандартное отклонение дневных продаж.</td>
+                </tr>
+                <tr>
+                    <td>Тренд</td>
+                    <td class="calc-formula-inline">b = Σ(xᵢ − x̄)(D′ᵢ − d̄) / Σ(xᵢ − x̄)²</td>
+                    <td>Наклон линейной регрессии, шт./день за день; вклад тренда ограничивается.</td>
+                </tr>
+                <tr>
+                    <td>Сезонность</td>
+                    <td class="calc-formula-inline">Kдн = d̄(день недели) / d̄;  Kмес = d̄(месяц) / d̄;  0,25 ≤ K ≤ 3</td>
+                    <td>Недельный и годовой профиль спроса. Пиковый коэффициент Kпик учитывается только в страховом запасе.</td>
+                </tr>
+                <tr>
+                    <td>Прогноз до начала закупки</td>
+                    <td class="calc-formula-inline">F₀ = Σₜ max(0; d̄ + b × t) × Kдн(t) × Kмес(t)</td>
+                    <td>t — дни от сегодня до начала периода закупки.</td>
+                </tr>
+                <tr>
+                    <td>Прогноз на период закупки</td>
+                    <td class="calc-formula-inline">F = Σₜ max(0; d̄ + b × t) × Kдн(t) × Kмес(t);  f = F / H</td>
+                    <td>t — дни периода закупки, H — его длительность.</td>
+                </tr>
+                <tr>
+                    <td>Доступный запас</td>
+                    <td class="calc-formula-inline">S = Q − R + T;  S₀ = max(0; S − F₀)</td>
+                    <td>Q — остаток, R — резерв, T — в пути; S₀ — ожидаемый остаток к началу закупки.</td>
+                </tr>
+                <tr>
+                    <td>Страховой запас</td>
+                    <td class="calc-formula-inline">SS = ⌈Z × σ × Kпик × √max(1; L)⌉</td>
+                    <td>Z — уровень сервиса (@Num(s.Analysis.ServiceLevelZ)), L — срок доставки, дней.</td>
+                </tr>
+                <tr>
+                    <td>Точка заказа (справочно)</td>
+                    <td class="calc-formula-inline">ROP = ⌈f × L⌉ + SS</td>
+                    <td>Остаток, при котором пора делать заказ.</td>
+                </tr>
+                <tr>
+                    <td>Потребность</td>
+                    <td class="calc-formula-inline">Qп = max(0; F + SS − S₀)</td>
+                    <td>Сколько нужно докупить, чтобы покрыть прогноз и страховой запас.</td>
+                </tr>
+                <tr>
+                    <td>Срок годности</td>
+                    <td class="calc-formula-inline">Qг = max(0; ⌈f × Tг⌉ − S₀);  Q = min(Qп; Qг)</td>
+                    <td>Не закупать больше, чем будет продано за срок хранения Tг.</td>
+                </tr>
+                <tr>
+                    <td>Обязательный минимум</td>
+                    <td class="calc-formula-inline">Q = max(Q; Qmin)</td>
+                    <td>Минимальная закупка из карточки товара — безусловно.</td>
+                </tr>
+                <tr>
+                    <td>Кратность упаковки</td>
+                    <td class="calc-formula-inline">Q = ⌈Q / k⌉ × k</td>
+                    <td>k — базовых единиц в единице закупки.</td>
+                </tr>
+            </tbody>
+        </table>
+        <ul class="small mb-0">
+            <li>Если ИИ-модель доступна, она получает все промежуточные значения (включая число аномальных дней) и может скорректировать
+                итог с обоснованием; такая корректировка показывается отдельным шагом расчёта.</li>
+            <li>Ручное изменение количества пользователем также фиксируется в расчёте отдельным шагом.</li>
+        </ul>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header fw-semibold">3. ABC/XYZ-анализ</div>
+    <div class="card-body">
+        <p class="mb-2">
+            <b>ABC</b> делит ассортимент по вкладу в результат (по умолчанию — «@CriterionTitle(s.AbcXyz.Criterion)», период @s.AbcXyz.HistoryDays дн.).
+        </p>
+        <div class="calc-formula">Vᵢ — значение критерия: ΣQ (количество), Σ(Q × цена) (выручка) или число дней с продажами</div>
+        <div class="calc-formula">dᵢ = Vᵢ / ΣV × 100 %;  Dᵢ = d₁ + … + dᵢ (товары по убыванию Vᵢ)</div>
+        <div class="calc-formula">A: Dᵢ₋₁ &lt; @Num(s.AbcXyz.AThreshold) %;  B: Dᵢ₋₁ &lt; @Num(s.AbcXyz.BThreshold) %;  C — остальные</div>
+
+        <p class="mb-2 mt-3">
+            <b>XYZ</b> делит ассортимент по стабильности спроса — коэффициенту вариации продаж по периодам
+            (@(s.AbcXyz.Periodicity == "Week" ? "недели" : "месяцы")).
+        </p>
+        <div class="calc-formula">xₜ = продажи периода t / дней в периоде t;  x̄ = Σxₜ / n;  σ = √(Σ(xₜ − x̄)² / n);  V = σ / x̄ × 100 %</div>
+        <div class="calc-formula">X: V ≤ @Num(s.AbcXyz.XThreshold) %;  Y: V ≤ @Num(s.AbcXyz.YThreshold) %;  Z: V &gt; @Num(s.AbcXyz.YThreshold) %</div>
+
+        <ul class="small mt-2 mb-0">
+            <li>Продажи периода делятся на число его дней, поэтому неполные первый и последний периоды не завышают вариацию. Периоды до первой продажи товара не учитываются (новые товары и отчёт за период длиннее истории); нужно не меньше трёх периодов, иначе товар относится к классу Z.</li>
+            <li>Аномальные продажи заменяются по правилам раздела 1, поэтому разовый всплеск не переводит товар в класс A и в класс Z.</li>
+            <li>Товары без продаж за период в матрицу не входят и показываются отдельным счётчиком.</li>
+        </ul>
+    </div>
+</div>
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+    private IntegrationSettings s = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            s = await Api.GetSettingsAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            Console.Error.WriteLine(ex);
+        }
+    }
+
+    private static string CriterionTitle(string criterion) => criterion switch
+    {
+        "Amount" => "выручка",
+        "SalesDays" => "частота продаж",
+        _ => "количество продаж"
+    };
+
+    private static string Num(double value) => value.ToString("0.##", Ru);
+}

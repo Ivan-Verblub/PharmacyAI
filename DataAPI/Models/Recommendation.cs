@@ -1,7 +1,11 @@
 namespace DataAPI.Models
 {
-    public class Recommendation : IEntity
+    public class Recommendation : ITenantEntity
     {
+        /// <summary>Организация-владелец. Заполняется сервером, клиенту не передаётся.</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public Guid OrganizationId { get; set; }
+
         public string Id { get; set; } = string.Empty;
         public DateTime Date { get; set; }
         public string ProductId { get; set; } = string.Empty;
@@ -26,6 +30,16 @@ namespace DataAPI.Models
         public DateTime? PurchaseFrom { get; set; }
         public DateTime? PurchaseTo { get; set; }
         public string PurchasePeriod { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Пошаговый расчёт с формулами. В списках не передаётся — выдаётся отдельным запросом
+        /// с учётом настройки видимости расчёта.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public RecommendationCalculation? Calculation { get; set; }
+
+        /// <summary>Для рекомендации сохранён пошаговый расчёт.</summary>
+        public bool HasCalculation => Calculation is not null;
     }
 
     public class RecommendationAnalysisRequest
@@ -48,6 +62,12 @@ namespace DataAPI.Models
 
         /// <summary>Филиалы для расчёта. Пусто — все активные.</summary>
         public List<string> BranchIds { get; set; } = [];
+
+        /// <summary>Группы товаров (с подгруппами). Пусто — все товары.</summary>
+        public List<string> GroupIds { get; set; } = [];
+
+        /// <summary>Категории товаров. Пусто — все категории.</summary>
+        public List<string> CategoryIds { get; set; } = [];
     }
 
     public class RecommendationAnalysisStatus

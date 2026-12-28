@@ -1,4 +1,4 @@
-﻿@page "/settings"
+@page "/settings"
 @rendermode InteractiveServer
 @using UI.Models
 @inject ApiClient Api
@@ -6,6 +6,13 @@
 <PageTitle>Настройки</PageTitle>
 
 <h1>Настройки</h1>
+
+<PageHint Summary="параметры импорта и анализа для вашей организации.">
+    <li>Для каждого справочника укажите путь к файлу и тип (CSV, JSON, XML). «Загрузить сейчас» запускает импорт сразу, «Расписание» — по времени.</li>
+    <li>В блоках анализа задаются период истории, период закупки, уровень сервиса и кто видит расчёт рекомендаций.</li>
+    <li>Разделы «Аномальные продажи» и «ABC/XYZ-анализ» задают пороги по умолчанию для отчётов.</li>
+    <li>После изменений нажмите «Сохранить», «Отменить» возвращает сохранённые значения. Изменять настройки могут менеджеры и администраторы.</li>
+</PageHint>
 
 @if (errorMessage is not null)
 {
@@ -21,50 +28,9 @@
     </div>
 }
 
-<div class="card mb-4">
-    <div class="card-header fw-semibold">
-        Подключение к ИИ-модели
-    </div>
-
-    <div class="card-body">
-        <div class="row g-3">
-            <div class="col-md-3">
-                <label class="form-label">Провайдер</label>
-
-                <select class="form-select" @bind="settings.Ai.Provider">
-                    <option value="OpenAI">OpenAI</option>
-                    <option value="AzureOpenAI">Azure OpenAI</option>
-                    <option value="Ollama">Ollama</option>
-                </select>
-            </div>
-
-            <div class="col-md-3">
-                <label class="form-label">Модель</label>
-                <input class="form-control"
-                       @bind="settings.Ai.Model" />
-            </div>
-
-            <div class="col-md-3">
-                <label class="form-label">Base URL</label>
-                <input class="form-control"
-                       @bind="settings.Ai.BaseUrl" />
-            </div>
-
-            <div class="col-md-3">
-                <label class="form-label">Таймаут, сек.</label>
-                <input class="form-control"
-                       type="number"
-                       @bind="settings.Ai.TimeoutSeconds" />
-            </div>
-
-            <div class="col-12">
-                <label class="form-label">API Key</label>
-                <input class="form-control"
-                       type="password"
-                       @bind="settings.Ai.ApiKey" />
-            </div>
-        </div>
-    </div>
+<div class="alert alert-light border small">
+    Настройки импорта и анализа действуют для организации «@organizationName».
+    Подключение к ИИ-модели настраивает администратор в админ-панели.
 </div>
 
 <div class="card mb-4">
@@ -112,6 +78,125 @@
                     Определяет размер страхового запаса.
                 </div>
             </div>
+
+            <div class="col-md-4">
+                <label class="form-label">Кто видит расчёт рекомендаций</label>
+                <select class="form-select" @bind="settings.Analysis.CalculationVisibility">
+                    <option value="All">Все пользователи организации</option>
+                    <option value="Editors">Только администраторы и менеджеры</option>
+                </select>
+                <div class="form-text">
+                    Кнопка «Формула» в списках рекомендаций показывает пошаговый расчёт с подстановкой значений.
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header fw-semibold">
+        Аномальные продажи
+    </div>
+
+    <div class="card-body">
+        <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" id="anomalies-enabled" @bind="settings.Anomalies.Enabled" />
+            <label class="form-check-label" for="anomalies-enabled">
+                Автоматически выявлять и исключать аномальные продажи
+            </label>
+        </div>
+
+        <div class="row g-3">
+            <div class="col-md-3">
+                <label class="form-label">Порог отклонения p</label>
+                <input class="form-control" type="number" min="1" max="20" step="0.1" @bind="settings.Anomalies.Threshold" />
+                <div class="form-text">Во сколько робастных отклонений от медианы продажа считается выбросом (3–5).</div>
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label">Минимальная кратность m</label>
+                <input class="form-control" type="number" min="1" max="50" step="0.1" @bind="settings.Anomalies.MinRatio" />
+                <div class="form-text">Продажи ниже медианы × m аномалией не считаются.</div>
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label">Минимум дней с продажами</label>
+                <input class="form-control" type="number" min="3" max="365" @bind="settings.Anomalies.MinSalesDays" />
+                <div class="form-text">При меньшей истории автоматическое выявление не выполняется.</div>
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label">Чем заменять аномалию</label>
+                <select class="form-select" @bind="settings.Anomalies.Treatment">
+                    <option value="Cap">Верхней границей нормы U</option>
+                    <option value="Median">Медианой продаж</option>
+                </select>
+            </div>
+
+            <div class="col-12">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="anomalies-abc" @bind="settings.Anomalies.ApplyToAbcXyz" />
+                    <label class="form-check-label" for="anomalies-abc">
+                        Исключать аномалии в ABC/XYZ-анализе по умолчанию
+                    </label>
+                </div>
+                <div class="form-text">
+                    Ручные решения со страницы <a href="reports/anomalies">«Аномальные продажи»</a> действуют всегда,
+                    даже при отключённом автоматическом выявлении.
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header fw-semibold">
+        ABC/XYZ-анализ
+    </div>
+
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-md-3">
+                <label class="form-label">Период анализа, дней</label>
+                <input class="form-control" type="number" min="28" max="1098" @bind="settings.AbcXyz.HistoryDays" />
+            </div>
+
+            <div class="col-md-5">
+                <label class="form-label">Критерий ABC</label>
+                <select class="form-select" @bind="settings.AbcXyz.Criterion">
+                    <option value="Quantity">Количество продаж</option>
+                    <option value="Amount">Выручка (цена × количество)</option>
+                    <option value="SalesDays">Частота продаж (дни с продажами)</option>
+                </select>
+            </div>
+
+            <div class="col-md-4">
+                <label class="form-label">Периоды XYZ</label>
+                <select class="form-select" @bind="settings.AbcXyz.Periodicity">
+                    <option value="Month">Месяцы</option>
+                    <option value="Week">Недели</option>
+                </select>
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label">Граница A, % накопленной доли</label>
+                <input class="form-control" type="number" min="1" max="99" @bind="settings.AbcXyz.AThreshold" />
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label">Граница B, %</label>
+                <input class="form-control" type="number" min="1" max="100" @bind="settings.AbcXyz.BThreshold" />
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label">Граница X, % вариации</label>
+                <input class="form-control" type="number" min="0" max="500" @bind="settings.AbcXyz.XThreshold" />
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label">Граница Y, %</label>
+                <input class="form-control" type="number" min="0" max="1000" @bind="settings.AbcXyz.YThreshold" />
+            </div>
         </div>
     </div>
 </div>
@@ -128,6 +213,22 @@
                                 Settings="settings.Product"
                                 OnScheduleClicked="() => OpenScheduleModalAsync(settings.Product, nameof(Product))"
                                 OnImportClicked="() => ImportNowAsync(nameof(Product))" />
+        </div>
+
+        <div class="col-md-4">
+            <ImportSettingsCard Title="Группы товаров"
+                                EntityType="ProductGroup"
+                                Settings="settings.ProductGroup"
+                                OnScheduleClicked='() => OpenScheduleModalAsync(settings.ProductGroup, "ProductGroup")'
+                                OnImportClicked='() => ImportNowAsync("ProductGroup")' />
+        </div>
+
+        <div class="col-md-4">
+            <ImportSettingsCard Title="Категории товаров"
+                                EntityType="ProductCategory"
+                                Settings="settings.ProductCategory"
+                                OnScheduleClicked='() => OpenScheduleModalAsync(settings.ProductCategory, "ProductCategory")'
+                                OnImportClicked='() => ImportNowAsync("ProductCategory")' />
         </div>
 
         <div class="col-md-4">
@@ -164,6 +265,7 @@
     </div>
 </div>
 
+<AuthorizeView Roles="Administrator,Manager">
 <div class="d-flex justify-content-end gap-2">
     <Button Color="ButtonColor.Secondary"
             @onclick="LoadSettingsAsync">
@@ -175,6 +277,7 @@
         Сохранить
     </Button>
 </div>
+</AuthorizeView>
 
 <ImportScheduleModal @ref="scheduleModal"
                      Settings="editingSchedule"
@@ -182,6 +285,11 @@
                      OnSave="SaveScheduleAsync" />
 
 @code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private string organizationName = string.Empty;
+
     private IntegrationSettings settings = new();
 
     private ImportScheduleModal scheduleModal = default!;
@@ -194,6 +302,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        organizationName = (await AuthState).User.FindFirst(UserClaims.OrganizationName)?.Value ?? string.Empty;
         await LoadSettingsAsync();
     }
 
@@ -234,7 +343,7 @@
     {
         editingEntityType = entityType;
         editingSchedule = CloneSchedule(importSettings.Schedule);
-        scheduleTitle = $"Расписание импорта: {entityType}";
+        scheduleTitle = $"Расписание импорта: {EntityTitle(entityType)}";
 
         await scheduleModal.ShowAsync();
     }
@@ -261,6 +370,14 @@
         {
             settings.Unit.Schedule = CloneSchedule(editingSchedule);
         }
+        else if (editingEntityType == "ProductGroup")
+        {
+            settings.ProductGroup.Schedule = CloneSchedule(editingSchedule);
+        }
+        else if (editingEntityType == "ProductCategory")
+        {
+            settings.ProductCategory.Schedule = CloneSchedule(editingSchedule);
+        }
 
         await SaveSettingsAsync();
 
@@ -273,15 +390,27 @@
         {
             await Api.ImportNowAsync(entityType);
 
-            successMessage = $"Импорт {entityType} запущен.";
+            successMessage = $"Импорт «{EntityTitle(entityType)}» запущен.";
             errorMessage = null;
         }
         catch (HttpRequestException)
         {
-            errorMessage = $"Не удалось запустить импорт {entityType}.";
+            errorMessage = $"Не удалось запустить импорт «{EntityTitle(entityType)}».";
             successMessage = null;
         }
     }
+
+    private static string EntityTitle(string entityType) => entityType switch
+    {
+        "Product" => "Товары",
+        "ProductGroup" => "Группы товаров",
+        "ProductCategory" => "Категории товаров",
+        "Flow" => "Движения",
+        "Stock" => "Остатки",
+        "Branch" => "Филиалы",
+        "Unit" => "Единицы измерения",
+        _ => entityType
+    };
 
     private static ImportScheduleSettings CloneSchedule(
         ImportScheduleSettings source)

@@ -1,0 +1,100 @@
+using AdminPanel.Components;
+using AdminPanel.Services;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Authorization;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// При запуске как служба Windows: корректная работа с диспетчером служб и журнал событий Windows.
+// В консоли, на Linux и в Docker вызов ничего не меняет.
+builder.Host.UseWindowsService();
+
+var apiBaseUrl = new Uri(builder.Configuration["DataApi:BaseUrl"] ?? "http://localhost:5298/");
+
+builder.Services.AddRazorComponents()
+    .AddInteractiveServerComponents()
+    .AddCircuitOptions(options =>
+    {
+        options.DetailedErrors = builder.Environment.IsDevelopment();
+    });
+
+// Отдельная cookie: вход в админ-панель не зависит от входа в основное приложение.
+builder.Services
+    .AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(options =>
+    {
+        options.Cookie.Name = ".PharmacyAI.Admin";
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SameSite = SameSiteMode.Strict;
+        options.LoginPath = "/account/login";
+        options.AccessDeniedPath = "/account/login";
+        options.SlidingExpiration = false;
+    });
+
+builder.Services.AddAuthorization();
+builder.Services.AddCascadingAuthenticationState();
+
+builder.Services.AddHttpClient(AuthApi.HttpClientName, client =>
+{
+    client.BaseAddress = apiBaseUrl;
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
+
+builder.Services.AddScoped<AuthApi>();
+builder.Services.AddScoped<ClientTime>();
+
+builder.Services.AddScoped(sp =>
+{
+    var handler = new ApiAuthHandler(
+        sp.GetRequiredService<AuthenticationStateProvider>(),
+        sp.GetRequiredService<NavigationManager>())
+    {
+        InnerHandler = new HttpClientHandler()
+    };
+
+    var http = new HttpClient(handler)
+    {
+        BaseAddress = apiBaseUrl,
+        Timeout = TimeSpan.FromMinutes(2)
+    };
+
+    return new AdminApi(http);
+});
+
+var app = builder.Build();
+
+if (!app.Environment.IsDevelopment())
+{
+    app.UseExceptionHandler("/Error");
+    app.UseHsts();
+}
+
+app.UseHttpsRedirection();
+app.UseStaticFiles();
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseAntiforgery();
+
+app.MapPost("/account/logout", async (HttpContext context, AuthApi auth) =>
+{
+    await auth.LogoutAsync(
+        context.User.FindFirst(UserClaims.AccessToken)?.Value,
+        AuthApi.ClientIp(context));
+
+    await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+
+    return Results.LocalRedirect("~/account/login");
+});
+
+app.MapGet("/account/expired", async (HttpContext context) =>
+{
+    await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+    return Results.LocalRedirect("~/account/login?expired=true");
+});
+
+app.MapRazorComponents<App>()
+    .AddInteractiveServerRenderMode();
+
+app.Run();

@@ -1,4 +1,4 @@
-﻿@page "/stocks"
+@page "/stocks"
 @rendermode InteractiveServer
 @using UI.Models
 @using UI.Components.Shared
@@ -7,6 +7,13 @@
 <PageTitle>Остатки</PageTitle>
 
 <h1>Остатки</h1>
+
+<PageHint Summary="текущие остатки, резервы и товары в пути по филиалам.">
+    <li>Выберите товар и филиал, чтобы отобрать остатки.</li>
+    <li>Свободный остаток (количество минус резерв) и товар в пути учитываются при расчёте закупки.</li>
+    <li>«Добавить» создаёт запись, двойной щелчок по строке открывает её для правки.</li>
+    <li>Остатки обычно загружаются из файла: «Настройки» → «Остатки». Наблюдатель видит данные без права изменения.</li>
+</PageHint>
 
 <div class="toolbar">
     <div class="d-flex gap-3 flex-wrap align-items-end">
@@ -24,10 +31,12 @@
         </div>
     </div>
 
+<AuthorizeView Roles="Administrator,Manager">
     <Button Color="ButtonColor.Primary"
             @onclick="OpenCreateAsync">
         Добавить
     </Button>
+</AuthorizeView>
 </div>
 
 @if (errorMessage is not null)

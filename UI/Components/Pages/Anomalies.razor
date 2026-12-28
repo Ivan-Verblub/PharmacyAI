@@ -1,0 +1,446 @@
+@page "/reports/anomalies"
+@rendermode InteractiveServer
+@using UI.Models
+@using UI.Components.Shared
+@using System.Globalization
+@inject ApiClient Api
+
+<PageTitle>Аномальные продажи</PageTitle>
+
+<h1>Аномальные продажи</h1>
+
+<PageHint Summary="проверка разовых всплесков продаж и решение, учитывать ли их в расчётах.">
+    <li>Задайте период и фильтры и нажмите «Показать». В таблице видны продажи дня, медиана, граница нормы и оценка отклонения.</li>
+    <li>Щелчок по названию товара открывает график дневных продаж с отмеченными аномалиями.</li>
+    <li>«Исключить» заменяет продажи дня границей нормы, «Учитывать» оставляет их как обычные. Ручное решение важнее автоматического.</li>
+    <li>Решения действуют при следующем анализе рекомендаций и в отчёте ABC/XYZ. Изменять их могут менеджеры и администраторы.</li>
+</PageHint>
+
+<p class="text-muted">
+    Разовые всплески продаж (оптовая покупка, акция, ошибка учёта) искажают прогноз спроса и классы ABC/XYZ.
+    Система выявляет такие дни автоматически и в расчётах заменяет их продажи верхней границей нормы.
+    Решение можно изменить вручную: исключить день как аномальный или, наоборот, учитывать как обычные продажи.
+    @if (anomalySettings is not null)
+    {
+        <span>
+            Текущие параметры: порог p = @Num(anomalySettings.Threshold), кратность m = @Num(anomalySettings.MinRatio),
+            не менее @anomalySettings.MinSalesDays дней с продажами,
+            замена — @(anomalySettings.Treatment == "Median" ? "медианой" : "верхней границей").
+            @if (!anomalySettings.Enabled)
+            {
+                <span class="text-danger">Автоматическое выявление отключено, действуют только ручные решения.</span>
+            }
+        </span>
+    }
+</p>
+
+<div class="card mb-4">
+    <div class="card-body">
+        <div class="row g-3 align-items-end">
+            <div class="col-md-2">
+                <label class="form-label">Период с</label>
+                <input class="form-control" type="date" @bind="from" />
+            </div>
+            <div class="col-md-2">
+                <label class="form-label">по</label>
+                <input class="form-control" type="date" @bind="to" />
+            </div>
+            <div class="col-md-3">
+                <ProductSelect Products="products" Value="@productId" ValueChanged="value => productId = value" />
+            </div>
+            <div class="col-md-2">
+                <BranchSelect Branches="branches" IncludeAll="true" @bind-Value="branchId" />
+            </div>
+            <div class="col-md-3">
+                <GroupSelect Groups="groups" @bind-Value="groupId" />
+            </div>
+            <div class="col-md-4">
+                <label class="form-label">Показать</label>
+                <select class="form-select" @bind="status">
+                    <option value="All">Все выявленные и отмеченные</option>
+                    <option value="Applied">Исключаемые из расчётов</option>
+                    <option value="Detected">Выявленные автоматически</option>
+                    <option value="Pending">Выявленные, без решения</option>
+                    <option value="Manual">С ручным решением</option>
+                </select>
+            </div>
+            <div class="col-md-8 d-flex justify-content-end gap-2">
+                <button class="btn btn-link" @onclick="ResetAsync">Сбросить</button>
+                <Button Color="ButtonColor.Primary" Disabled="@loading" @onclick="SearchAsync">Показать</Button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@if (errorMessage is not null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+<div class="d-flex gap-4 flex-wrap mb-2 text-muted">
+    <span>Найдено дней: @list.TotalCount</span>
+    <span>Исключаются из расчётов: @list.AppliedCount</span>
+    <span>Исключено продаж: @list.ExcludedQuantity ед.</span>
+</div>
+
+<div class="card mb-4">
+    <div class="card-body p-0 table-responsive">
+        <table class="table table-brand table-sm mb-0 align-middle">
+            <thead>
+                <tr>
+                    <th>Дата</th>
+                    <th>Товар</th>
+                    <th>Филиал</th>
+                    <th class="text-end">Продано</th>
+                    <th class="text-end">Медиана</th>
+                    <th class="text-end">Граница U</th>
+                    <th class="text-end">Учтено</th>
+                    <th class="text-end">Оценка</th>
+                    <th>Статус</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var item in list.Items)
+                {
+                    var isSelected = series is not null && series.ProductId == item.ProductId && series.BranchId == item.BranchId;
+
+                    <tr class="@(isSelected ? "table-active" : string.Empty)">
+                        <td>@item.Date.ToString("dd.MM.yyyy")</td>
+                        <td>
+                            <button class="btn btn-link btn-sm p-0 text-start" title="Показать дневные продажи"
+                                    @onclick="() => ShowSeriesAsync(item.ProductId, item.BranchId, item.Date)">
+                                @item.ProductName
+                            </button>
+                            @if (!string.IsNullOrWhiteSpace(item.GroupPath))
+                            {
+                                <div class="small text-muted">@item.GroupPath</div>
+                            }
+                        </td>
+                        <td>@item.BranchName</td>
+                        <td class="text-end fw-semibold">@item.Quantity</td>
+                        <td class="text-end">@Num(item.Median)</td>
+                        <td class="text-end">@Num(item.UpperBound)</td>
+                        <td class="text-end">@(item.IsApplied ? item.Replacement : item.Quantity)</td>
+                        <td class="text-end" title="(продажи − медиана) / (1,4826 × MAD)">@Num(item.Score)</td>
+                        <td>
+                            @StatusBadge(item)
+                            @if (!string.IsNullOrWhiteSpace(item.MarkedBy))
+                            {
+                                <div class="small text-muted" title="@item.Comment">@item.MarkedBy, @item.MarkedAt?.ToLocalTime().ToString("dd.MM.yy HH:mm")</div>
+                            }
+                        </td>
+                        <td class="text-end text-nowrap">
+                            <AuthorizeView Roles="Administrator,Manager">
+                                @if (item.Decision != AnomalyDecisions.Exclude)
+                                {
+                                    <button class="btn btn-sm btn-outline-danger me-1" title="Исключить из расчётов"
+                                            @onclick="() => MarkAsync(item.ProductId, item.BranchId, item.Date, AnomalyDecisions.Exclude)">
+                                        Исключить
+                                    </button>
+                                }
+                                @if (item.Decision != AnomalyDecisions.Keep)
+                                {
+                                    <button class="btn btn-sm btn-outline-secondary me-1" title="Считать обычными продажами"
+                                            @onclick="() => MarkAsync(item.ProductId, item.BranchId, item.Date, AnomalyDecisions.Keep)">
+                                        Учитывать
+                                    </button>
+                                }
+                                @if (item.Decision is not null)
+                                {
+                                    <button class="btn btn-sm btn-link" title="Вернуть автоматическое решение"
+                                            @onclick="() => MarkAsync(item.ProductId, item.BranchId, item.Date, null)">
+                                        Сбросить
+                                    </button>
+                                }
+                            </AuthorizeView>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        @if (list.Items.Count == 0)
+        {
+            <div class="p-4 text-center text-muted">Аномальных продаж за период не найдено</div>
+        }
+    </div>
+</div>
+
+@if (TotalPages > 1)
+{
+    <Pagination class="mb-4 justify-content-center"
+                TotalPages="TotalPages"
+                ActivePageNumber="pageNumber"
+                PageChanged="OnPageChangedAsync" />
+}
+
+@if (series is not null)
+{
+    <div class="card mb-4">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <span>
+                Дневные продажи: @SeriesProductName · @branches.FirstOrDefault(x => x.Id == series.BranchId)?.Name
+            </span>
+            <button class="btn btn-link btn-sm p-0" @onclick="() => series = null">Закрыть</button>
+        </div>
+        <div class="card-body">
+            @if (series.Points.Count == 0)
+            {
+                <div class="text-muted">Нет продаж за период.</div>
+            }
+            else
+            {
+                var max = Math.Max(1, series.Points.Max(x => x.Quantity));
+                var width = 900.0;
+                var height = 220.0;
+                var barWidth = width / series.Points.Count;
+                var upperY = height - series.UpperBound / max * height;
+                var medianY = height - series.Median / max * height;
+
+                <svg class="anomaly-chart" viewBox="0 0 @Inv(width) @Inv(height + 4)" preserveAspectRatio="none" role="img" aria-label="Дневные продажи">
+                    @for (var i = 0; i < series.Points.Count; i++)
+                    {
+                        var point = series.Points[i];
+                        var h = point.Quantity / (double)max * height;
+                        var ch = point.Corrected / (double)max * height;
+                        var x = i * barWidth;
+                        var selected = selectedPoint?.Date == point.Date;
+
+                        <g class="anomaly-bar" @onclick="() => selectedPoint = point">
+                            <title>@point.Date.ToString("dd.MM.yyyy"): продано @point.Quantity@(point.IsAnomaly ? $", учтено {point.Corrected}" : string.Empty)</title>
+                            <rect x="@Inv(x)" y="0" width="@Inv(Math.Max(1, barWidth))" height="@Inv(height)" fill="transparent" />
+                            @if (point.IsAnomaly)
+                            {
+                                <rect x="@Inv(x + barWidth * 0.1)" y="@Inv(height - h)" width="@Inv(Math.Max(1, barWidth * 0.8))" height="@Inv(h)" class="bar-anomaly" />
+                                <rect x="@Inv(x + barWidth * 0.1)" y="@Inv(height - ch)" width="@Inv(Math.Max(1, barWidth * 0.8))" height="@Inv(ch)" class="bar-corrected" />
+                            }
+                            else
+                            {
+                                <rect x="@Inv(x + barWidth * 0.1)" y="@Inv(height - h)" width="@Inv(Math.Max(1, barWidth * 0.8))" height="@Inv(h)" class="bar-normal" />
+                            }
+                            @if (selected)
+                            {
+                                <rect x="@Inv(x)" y="0" width="@Inv(Math.Max(1, barWidth))" height="@Inv(height)" class="bar-selected" />
+                            }
+                        </g>
+                    }
+                    @if (series.UpperBound > 0)
+                    {
+                        <line x1="0" x2="@Inv(width)" y1="@Inv(upperY)" y2="@Inv(upperY)" class="line-upper" />
+                    }
+                    @if (series.Median > 0)
+                    {
+                        <line x1="0" x2="@Inv(width)" y1="@Inv(medianY)" y2="@Inv(medianY)" class="line-median" />
+                    }
+                </svg>
+
+                <div class="d-flex justify-content-between small text-muted">
+                    <span>@series.Points.First().Date.ToString("dd.MM.yyyy")</span>
+                    <span>
+                        <span class="legend legend-normal"></span> продажи
+                        <span class="legend legend-anomaly ms-2"></span> аномалия
+                        <span class="legend legend-corrected ms-2"></span> учтено
+                        <span class="legend legend-upper ms-2"></span> граница U = @Num(series.UpperBound)
+                        <span class="legend legend-median ms-2"></span> медиана = @Num(series.Median)
+                    </span>
+                    <span>@series.Points.Last().Date.ToString("dd.MM.yyyy")</span>
+                </div>
+
+                <div class="mt-3 d-flex align-items-center gap-2 flex-wrap">
+                    @if (selectedPoint is null)
+                    {
+                        <span class="text-muted small">Нажмите на столбец, чтобы принять решение по конкретному дню.</span>
+                    }
+                    else
+                    {
+                        <span>
+                            @selectedPoint.Date.ToString("dd.MM.yyyy"): продано <b>@selectedPoint.Quantity</b>@(selectedPoint.IsAnomaly ? $", в расчётах {selectedPoint.Corrected}" : string.Empty)
+                        </span>
+                        <AuthorizeView Roles="Administrator,Manager">
+                            <input class="form-control form-control-sm w-auto" placeholder="Комментарий" @bind="comment" />
+                            <button class="btn btn-sm btn-outline-danger"
+                                    @onclick="() => MarkAsync(series.ProductId, series.BranchId, selectedPoint.Date, AnomalyDecisions.Exclude)">
+                                Исключить день
+                            </button>
+                            <button class="btn btn-sm btn-outline-secondary"
+                                    @onclick="() => MarkAsync(series.ProductId, series.BranchId, selectedPoint.Date, AnomalyDecisions.Keep)">
+                                Учитывать как обычный
+                            </button>
+                            <button class="btn btn-sm btn-link"
+                                    @onclick="() => MarkAsync(series.ProductId, series.BranchId, selectedPoint.Date, null)">
+                                Сбросить решение
+                            </button>
+                        </AuthorizeView>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+}
+
+<div class="small text-muted mb-4">
+    Решения применяются к следующему анализу рекомендаций и к ABC/XYZ-отчёту. Уже рассчитанные рекомендации не меняются.
+    Формулы — на странице <a href="methodology">«Методика расчёта»</a>.
+</div>
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    [SupplyParameterFromQuery(Name = "productId")]
+    public string? QueryProductId { get; set; }
+
+    private List<Product> products = [];
+    private List<Branch> branches = [];
+    private List<ProductGroupNode> groups = [];
+    private AnomalySettings? anomalySettings;
+
+    private DateTime from = DateTime.Today.AddDays(-89);
+    private DateTime to = DateTime.Today;
+    private string productId = string.Empty;
+    private string branchId = string.Empty;
+    private string groupId = string.Empty;
+    private string status = "All";
+    private string comment = string.Empty;
+
+    private SalesAnomalyList list = new();
+    private int pageNumber = 1;
+    private const int PageSize = 20;
+
+    private SalesSeries? series;
+    private SalesSeriesPoint? selectedPoint;
+
+    private bool loading;
+    private string? errorMessage;
+
+    private int TotalPages => (int)Math.Ceiling(list.TotalCount / (double)PageSize);
+
+    private string SeriesProductName => products.FirstOrDefault(x => x.Id == series?.ProductId)?.Name ?? series?.ProductId ?? string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var settings = await Api.GetSettingsAsync();
+            anomalySettings = settings.Anomalies;
+            from = DateTime.Today.AddDays(-Math.Max(1, settings.Analysis.HistoryDays) + 1);
+
+            products = await Api.GetAll<Product>("api/products");
+            branches = await Api.GetAll<Branch>("api/branches");
+            groups = await Api.GetProductGroupTreeAsync();
+
+            if (!string.IsNullOrWhiteSpace(QueryProductId))
+            {
+                productId = QueryProductId;
+                from = DateTime.Today.AddDays(-Math.Max(1, settings.AbcXyz.HistoryDays) + 1);
+            }
+
+            await LoadAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = "Не удалось загрузить данные. Проверьте подключение к API.";
+            Console.Error.WriteLine(ex);
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        loading = true;
+
+        try
+        {
+            list = await Api.GetAnomaliesAsync(from, to, branchId, productId, groupId, status, pageNumber, PageSize);
+            errorMessage = null;
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task SearchAsync()
+    {
+        if (from.Date > to.Date)
+        {
+            errorMessage = "Начало периода позже окончания.";
+            return;
+        }
+
+        pageNumber = 1;
+        await LoadAsync();
+    }
+
+    private async Task ResetAsync()
+    {
+        productId = string.Empty;
+        branchId = string.Empty;
+        groupId = string.Empty;
+        status = "All";
+        pageNumber = 1;
+
+        await LoadAsync();
+    }
+
+    private async Task OnPageChangedAsync(int newPage)
+    {
+        pageNumber = newPage;
+        await LoadAsync();
+    }
+
+    private async Task ShowSeriesAsync(string product, string branch, DateTime? focus = null)
+    {
+        try
+        {
+            series = await Api.GetSalesSeriesAsync(product, branch, from, to);
+            selectedPoint = focus is null ? null : series.Points.FirstOrDefault(x => x.Date.Date == focus.Value.Date);
+            comment = string.Empty;
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+
+    private async Task MarkAsync(string product, string branch, DateTime date, string? decision)
+    {
+        try
+        {
+            await Api.MarkAnomalyAsync(new SalesAnomalyMarkRequest
+            {
+                ProductId = product,
+                BranchId = branch,
+                Date = date.Date,
+                Decision = decision,
+                Comment = comment
+            });
+
+            await LoadAsync();
+
+            if (series is not null && series.ProductId == product && series.BranchId == branch)
+            {
+                await ShowSeriesAsync(product, branch, date);
+            }
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+
+    private static RenderFragment StatusBadge(SalesAnomaly item) => item.Decision switch
+    {
+        "Exclude" => @<span class="badge text-bg-danger">Исключено вручную</span>,
+        "Keep" => @<span class="badge text-bg-secondary">Учитывается (вручную)</span>,
+        _ when item.IsApplied => @<span class="badge text-bg-warning">Выявлено, исключается</span>,
+        _ => @<span class="badge text-bg-light">Не исключается</span>
+    };
+
+    private static string Num(double value) => value.ToString(Math.Abs(value % 1) < 0.005 ? "0" : "0.##", Ru);
+
+    private static string Inv(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+}

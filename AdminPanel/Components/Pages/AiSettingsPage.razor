@@ -1,0 +1,155 @@
+@page "/settings/ai"
+@inject AdminApi Api
+
+<PageTitle>Настройки ИИ — Админ-панель</PageTitle>
+
+<h1>Настройки ИИ</h1>
+
+<PageHint Summary="модель ИИ для анализа рекомендаций, общая для всех организаций.">
+    <li>Укажите провайдера, адрес API, совместимого с OpenAI, ключ и модель.</li>
+    <li>Таймаут ограничивает ожидание ответа; если модель недоступна, рекомендации рассчитываются по формулам без ИИ.</li>
+    <li>Нажмите «Сохранить»; изменения применяются к следующему запуску анализа.</li>
+</PageHint>
+
+@if (errorMessage is not null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+@if (savedMessage is not null)
+{
+    <div class="alert alert-success">@savedMessage</div>
+}
+
+@if (settings is null)
+{
+    <div class="text-muted">Загрузка...</div>
+}
+else
+{
+    <div class="card" style="max-width: 46rem;">
+        <div class="card-header">Модель для анализа рекомендаций</div>
+
+        <div class="card-body">
+            <div class="alert alert-info small">
+                Настройки общие для всех организаций. Используются при расчёте рекомендаций закупок.
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Провайдер</label>
+                <select class="form-select" value="@settings.Provider" @onchange="OnProviderChanged">
+                    @foreach (var provider in Names.AiProviders)
+                    {
+                        <option value="@provider">@provider</option>
+                    }
+                </select>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Адрес API (совместимого с OpenAI)</label>
+                <input class="form-control" @bind="settings.BaseUrl" placeholder="http://localhost:11434/v1/" />
+                <div class="form-text">Запросы отправляются на адрес + chat/completions.</div>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Модель</label>
+                <input class="form-control" @bind="settings.Model" />
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Ключ API</label>
+                <div class="input-group">
+                    <input class="form-control" type="@(showKey ? "text" : "password")" @bind="settings.ApiKey" autocomplete="off" />
+                    <button class="btn btn-outline-secondary" type="button" @onclick="() => showKey = !showKey">
+                        @(showKey ? "Скрыть" : "Показать")
+                    </button>
+                </div>
+                <div class="form-text">Для Ollama не требуется.</div>
+            </div>
+
+            <div class="mb-3" style="max-width: 16rem;">
+                <label class="form-label">Таймаут запроса, секунд</label>
+                <input class="form-control" type="number" min="1" max="3600" @bind="settings.TimeoutSeconds" />
+            </div>
+        </div>
+
+        <div class="card-footer d-flex justify-content-end gap-2">
+            <button class="btn btn-secondary" disabled="@saving" @onclick="LoadAsync">Отменить</button>
+            <button class="btn btn-primary" disabled="@saving" @onclick="SaveAsync">Сохранить</button>
+        </div>
+    </div>
+}
+
+@code {
+    private AiSettings? settings;
+    private bool showKey;
+    private bool saving;
+    private string? errorMessage;
+    private string? savedMessage;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private void OnProviderChanged(ChangeEventArgs e)
+    {
+        if (settings is null)
+        {
+            return;
+        }
+
+        var provider = e.Value?.ToString() ?? "Ollama";
+        settings.Provider = provider;
+
+        // Подставляем типовой адрес, если поле пустое или содержит адрес другого провайдера по умолчанию.
+        var defaults = new Dictionary<string, string>
+        {
+            ["Ollama"] = "http://localhost:11434/v1/",
+            ["OpenAI"] = "https://api.openai.com/v1/"
+        };
+
+        if (string.IsNullOrWhiteSpace(settings.BaseUrl) || defaults.ContainsValue(settings.BaseUrl))
+        {
+            settings.BaseUrl = defaults.GetValueOrDefault(provider, settings.BaseUrl);
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        errorMessage = null;
+        savedMessage = null;
+
+        try
+        {
+            settings = await Api.GetAiSettingsAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (settings is null)
+        {
+            return;
+        }
+
+        errorMessage = null;
+        savedMessage = null;
+        saving = true;
+
+        try
+        {
+            await Api.SaveAiSettingsAsync(settings);
+            savedMessage = "Настройки ИИ сохранены.";
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+}

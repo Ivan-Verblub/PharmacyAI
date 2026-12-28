@@ -1,12 +1,14 @@
 using DataAPI.Common;
 using DataAPI.Infrastructure;
 using DataAPI.Models;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace DataAPI.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/[controller]")]
 public class UnitsController : ControllerBase
 {
@@ -103,6 +105,7 @@ public class UnitsController : ControllerBase
     }
 
     [HttpPost]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<ActionResult<Unit>> Create(Unit unit, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(unit.Name))
@@ -121,6 +124,7 @@ public class UnitsController : ControllerBase
     }
 
     [HttpPut("{id}")]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<IActionResult> Update(string id, Unit unit, CancellationToken cancellationToken)
     {
         if (id != unit.Id)
@@ -133,7 +137,7 @@ public class UnitsController : ControllerBase
             return BadRequest("Наименование единицы измерения обязательно.");
         }
 
-        var existing = await _db.Units.FindAsync([id], cancellationToken);
+        var existing = await _db.Units.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
         if (existing is null)
         {
@@ -152,6 +156,7 @@ public class UnitsController : ControllerBase
     }
 
     [HttpDelete("{id}")]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
     {
         if (id == Unit.DefaultId)
@@ -159,7 +164,7 @@ public class UnitsController : ControllerBase
             return Conflict("Базовую единицу «шт.» нельзя удалить.");
         }
 
-        var existing = await _db.Units.FindAsync([id], cancellationToken);
+        var existing = await _db.Units.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
         if (existing is null)
         {

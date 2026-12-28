@@ -1,13 +1,16 @@
 using DataAPI.Common;
 using DataAPI.Infrastructure;
+using DataAPI.Infrastructure.Audit;
 using DataAPI.Models;
 using DataAPI.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace DataAPI.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/[controller]")]
 public class RecommendationsController : ControllerBase
 {
@@ -15,14 +18,14 @@ public class RecommendationsController : ControllerBase
     private readonly IDataCache _cache;
     private readonly RecommendationPreparationService _recommendationPreparationService;
     private readonly RecommendationAnalysisService _recommendationAnalysisService;
-    private readonly IntegrationSettingsStore _settingsStore;
+    private readonly OrganizationSettingsStore _settingsStore;
 
     public RecommendationsController(
         PharmacyDbContext db,
         IDataCache cache,
         RecommendationPreparationService recommendationPreparationService,
         RecommendationAnalysisService recommendationAnalysisService,
-        IntegrationSettingsStore settingsStore)
+        OrganizationSettingsStore settingsStore)
     {
         _db = db;
         _cache = cache;
@@ -60,6 +63,8 @@ public class RecommendationsController : ControllerBase
         [FromQuery] string? sortBy = null,
         [FromQuery] bool sortDescending = false,
         [FromQuery] string? branchId = null,
+        [FromQuery] string? groupId = null,
+        [FromQuery] string? categoryId = null,
         CancellationToken cancellationToken = default)
     {
         (page, pageSize) = QueryHelpers.NormalizePaging(page, pageSize);
@@ -70,7 +75,7 @@ public class RecommendationsController : ControllerBase
             CacheKeys.Recommendations,
             page,
             pageSize,
-            $"{productId}|branch={branchId}",
+            $"{productId}|branch={branchId}|group={groupId}|category={categoryId}",
             sortBy,
             sortDescending);
 
@@ -89,6 +94,20 @@ public class RecommendationsController : ControllerBase
         if (!string.IsNullOrWhiteSpace(branchId))
         {
             query = query.Where(x => x.BranchId == branchId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(groupId))
+        {
+            var groups = await _db.ProductGroups.AsNoTracking().ToListAsync(cancellationToken);
+            var groupIds = ProductGroupTree.WithDescendants(groups, groupId).ToList();
+
+            query = query.Where(r => _db.Products.Any(p =>
+                p.Id == r.ProductId && p.GroupId != null && groupIds.Contains(p.GroupId)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(categoryId))
+        {
+            query = query.Where(r => _db.Products.Any(p => p.Id == r.ProductId && p.CategoryId == categoryId));
         }
 
         var totalCount = await query.CountAsync(cancellationToken);
@@ -178,6 +197,7 @@ public class RecommendationsController : ControllerBase
     }
 
     [HttpPost]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<ActionResult<Recommendation>> Create(Recommendation recommendation, CancellationToken cancellationToken)
     {
         var validationError = await ValidateAsync(recommendation, cancellationToken);
@@ -198,6 +218,7 @@ public class RecommendationsController : ControllerBase
     }
 
     [HttpPut("{id}")]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<IActionResult> Update(string id, Recommendation recommendation, CancellationToken cancellationToken)
     {
         if (id != recommendation.Id)
@@ -205,7 +226,7 @@ public class RecommendationsController : ControllerBase
             return BadRequest("Route ID and body ID must match.");
         }
 
-        var existing = await _db.Recommendations.FindAsync([id], cancellationToken);
+        var existing = await _db.Recommendations.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
         if (existing is null)
         {
@@ -217,6 +238,26 @@ public class RecommendationsController : ControllerBase
         if (validationError is not null)
         {
             return BadRequest(validationError);
+        }
+
+        // Ручное изменение количества фиксируется последним шагом расчёта.
+        if (existing.Calculation is not null && existing.Quantity != recommendation.Quantity)
+        {
+            var calculation = System.Text.Json.JsonSerializer.Deserialize<RecommendationCalculation>(
+                System.Text.Json.JsonSerializer.Serialize(existing.Calculation))!;
+
+            calculation.Steps.RemoveAll(x => x.Code == "manual");
+            calculation.Steps.Add(new CalculationStep
+            {
+                Code = "manual",
+                Title = "Изменено пользователем",
+                Formula = "Q = значение, введённое вручную",
+                Substitution = $"{existing.Quantity} → {recommendation.Quantity}",
+                Result = $"{recommendation.Quantity} {calculation.UnitName}",
+                Note = $"Изменил {User.Identity?.Name} {DateTime.UtcNow:dd.MM.yyyy HH:mm} (UTC)."
+            });
+            calculation.FinalQuantity = recommendation.Quantity;
+            existing.Calculation = calculation;
         }
 
         existing.Date = recommendation.Date;
@@ -233,9 +274,10 @@ public class RecommendationsController : ControllerBase
     }
 
     [HttpDelete("{id}")]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
     {
-        var existing = await _db.Recommendations.FindAsync([id], cancellationToken);
+        var existing = await _db.Recommendations.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
         if (existing is null)
         {
@@ -335,7 +377,47 @@ public class RecommendationsController : ControllerBase
         return Ok(summary);
     }
 
+    /// <summary>
+    /// Пошаговый расчёт рекомендации с формулами. Доступность для наблюдателей
+    /// определяется настройкой организации «Показывать расчёт».
+    /// </summary>
+    [HttpGet("{id}/calculation")]
+    public async Task<ActionResult<RecommendationCalculationResponse>> GetCalculation(
+        string id,
+        CancellationToken cancellationToken)
+    {
+        var settings = await _settingsStore.LoadAsync(cancellationToken);
+
+        if (!CanViewCalculation(settings.Analysis))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, "Просмотр расчёта доступен администраторам и менеджерам организации.");
+        }
+
+        var recommendation = await _db.Recommendations
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+
+        if (recommendation is null)
+        {
+            return NotFound();
+        }
+
+        return Ok(new RecommendationCalculationResponse
+        {
+            RecommendationId = recommendation.Id,
+            Quantity = recommendation.Quantity,
+            Reason = recommendation.Reason,
+            Calculation = recommendation.Calculation
+        });
+    }
+
+    private bool CanViewCalculation(AnalysisSettings settings) =>
+        settings.CalculationVisibility != CalculationVisibilityModes.Editors
+        || User.IsInRole(UserRoles.Administrator)
+        || User.IsInRole(UserRoles.Manager);
+
     [HttpPost("analysis")]
+    [Authorize(Policy = AuthPolicies.Edit)]
     public async Task<IActionResult> Analyze(
         [FromBody] RecommendationAnalysisRequest request,
         CancellationToken cancellationToken)
@@ -356,7 +438,7 @@ public class RecommendationsController : ControllerBase
         var settings = await _settingsStore.LoadAsync(cancellationToken);
 
         var prompt = await _recommendationPreparationService
-            .BuildPromptAsync(request, settings.Analysis, cancellationToken);
+            .BuildPromptAsync(request, settings.Analysis, settings.Anomalies, cancellationToken);
 
         var progress = new Progress<int>();
 
@@ -369,6 +451,18 @@ public class RecommendationsController : ControllerBase
             cancellationToken);
 
         _cache.Invalidate(CacheKeys.Recommendations);
+
+        var note = HttpContext.Audit();
+        note.Message = $"Расчёт рекомендаций на {prompt.TargetDate:dd.MM.yyyy}: {result.Count} позиций, " +
+                       $"закупка {prompt.PurchaseFrom:dd.MM.yyyy}–{prompt.PurchaseTo:dd.MM.yyyy}";
+
+        if (_recommendationAnalysisService.FailedBatches > 0)
+        {
+            note.Level = Models.AuditLevel.Warning;
+            note.Message += $". ИИ-модель не обработала пакетов: {_recommendationAnalysisService.FailedBatches}, " +
+                            "для них сохранены расчётные значения";
+            note.Details = _recommendationAnalysisService.LastError;
+        }
 
         return Ok(new
         {

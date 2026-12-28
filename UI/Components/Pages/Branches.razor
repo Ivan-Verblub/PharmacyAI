@@ -8,12 +8,19 @@
 
 <h1>Филиалы</h1>
 
+<PageHint Summary="справочник филиалов (аптек) организации.">
+    <li>«Добавить» создаёт филиал, двойной щелчок по строке открывает его карточку.</li>
+    <li>Флажок «Участвует в анализе закупок» определяет, попадёт ли филиал в расчёт по умолчанию.</li>
+    <li>Выделите строки (Shift — диапазон) и нажмите «Удалить». Наблюдатель видит данные без права изменения.</li>
+</PageHint>
+
 <div class="toolbar">
     <input class="form-control w-auto"
            placeholder="Поиск по названию или коду"
            @bind="search"
            @bind:after="ApplySearchAsync" />
 
+<AuthorizeView Roles="Administrator,Manager">
     <div class="d-flex gap-2">
         <Button Color="ButtonColor.Secondary"
                 Disabled="@(SelectedIds.Count == 0)"
@@ -26,6 +33,7 @@
             Добавить
         </Button>
     </div>
+</AuthorizeView>
 </div>
 
 @if (errorMessage is not null)
