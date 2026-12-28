@@ -22,4 +22,28 @@
     <ProjectReference Include="..\DataAPI\DataAPI.csproj" />
   </ItemGroup>
 
+  <!--
+    UI использует модели DataAPI через ссылку на проект. Файлы конфигурации DataAPI
+    (appsettings*.json) не должны попадать в вывод UI: при публикации они конфликтуют
+    с собственными файлами UI (NETSDK1152), а при сборке могли бы их заменить.
+  -->
+  <Target Name="ExcludeDataApiSettingsFromPublish"
+          AfterTargets="ComputeFilesToPublish"
+          BeforeTargets="_HandleFileConflictsForPublish">
+    <ItemGroup>
+      <_DataApiSettingsToPublish Include="@(ResolvedFileToPublish)"
+                                 Condition="$([System.String]::Copy('%(Filename)').StartsWith('appsettings')) And '%(Extension)' == '.json' And $([System.String]::Copy('%(FullPath)').Contains('$([System.IO.Path]::DirectorySeparatorChar)DataAPI$([System.IO.Path]::DirectorySeparatorChar)'))" />
+      <ResolvedFileToPublish Remove="@(_DataApiSettingsToPublish)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="ExcludeDataApiSettingsFromBuild" AfterTargets="GetCopyToOutputDirectoryItems">
+    <ItemGroup>
+      <_DataApiSettingsToCopy Include="@(_SourceItemsToCopyToOutputDirectory);@(_SourceItemsToCopyToOutputDirectoryAlways)"
+                              Condition="$([System.String]::Copy('%(Filename)').StartsWith('appsettings')) And '%(Extension)' == '.json' And $([System.String]::Copy('%(FullPath)').Contains('$([System.IO.Path]::DirectorySeparatorChar)DataAPI$([System.IO.Path]::DirectorySeparatorChar)'))" />
+      <_SourceItemsToCopyToOutputDirectory Remove="@(_DataApiSettingsToCopy)" />
+      <_SourceItemsToCopyToOutputDirectoryAlways Remove="@(_DataApiSettingsToCopy)" />
+    </ItemGroup>
+  </Target>
+
 </Project>
