@@ -89,8 +89,10 @@ builder.Services.AddHttpClient<RecommendationAnalysisService>();
 builder.Services.AddScoped<RecommendationPreparationService>();
 builder.Services.AddScoped<SalesReportService>();
 
-builder.Services.AddSingleton<FileImportReader>();
+builder.Services.AddSingleton<DataAPI.Services.Import.ExchangePackageReader>();
+builder.Services.AddSingleton<DataAPI.Services.Import.ImportStatusStore>();
 builder.Services.AddScoped<DataImportService>();
+builder.Services.AddScoped<DataAPI.Services.Import.ImportRunner>();
 builder.Services.AddHostedService<ImportSchedulerService>();
 
 var app = builder.Build();

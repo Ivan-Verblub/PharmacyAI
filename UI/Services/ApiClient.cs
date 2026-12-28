@@ -157,13 +157,42 @@ public class ApiClient
         await EnsureSuccessAsync(response);
     }
 
-    public async Task ImportNowAsync(string entityType)
+    /// <summary>Загрузить сейчас из файла или каталога настроек. dryRun — только проверить.</summary>
+    public async Task<List<ImportResult>> RunImportAsync(bool dryRun)
     {
-        var response = await _http.PostAsync(
-            $"api/settings/import/{entityType}",
-            null);
+        var response = await _http.PostAsync($"api/import/run?dryRun={dryRun.ToString().ToLowerInvariant()}", null);
 
-        response.EnsureSuccessStatusCode();
+        // 422 — файлы прочитаны, но загрузка не удалась: в ответе подробный результат.
+        if (response.StatusCode == System.Net.HttpStatusCode.UnprocessableEntity)
+        {
+            return await response.Content.ReadFromJsonAsync<List<ImportResult>>() ?? [];
+        }
+
+        await EnsureSuccessAsync(response);
+        return await response.Content.ReadFromJsonAsync<List<ImportResult>>() ?? [];
+    }
+
+    /// <summary>Загрузить файл, выбранный пользователем (JSON, XML, CSV или ZIP).</summary>
+    public async Task<ImportResult> UploadImportAsync(Stream content, string fileName, bool dryRun)
+    {
+        using var form = new MultipartFormDataContent();
+        using var file = new StreamContent(content);
+        form.Add(file, "file", fileName);
+
+        var response = await _http.PostAsync($"api/import/upload?dryRun={dryRun.ToString().ToLowerInvariant()}", form);
+
+        if (response.StatusCode == System.Net.HttpStatusCode.UnprocessableEntity)
+        {
+            return await response.Content.ReadFromJsonAsync<ImportResult>() ?? new ImportResult();
+        }
+
+        await EnsureSuccessAsync(response);
+        return await response.Content.ReadFromJsonAsync<ImportResult>() ?? new ImportResult();
+    }
+
+    public async Task<List<ImportResult>> GetImportHistoryAsync()
+    {
+        return await _http.GetFromJsonAsync<List<ImportResult>>("api/import/history") ?? [];
     }
 
     public async Task<List<ProductGroupNode>> GetProductGroupTreeAsync()

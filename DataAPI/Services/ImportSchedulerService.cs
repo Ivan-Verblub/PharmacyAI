@@ -3,26 +3,26 @@ using DataAPI.Controllers;
 using DataAPI.Infrastructure;
 using DataAPI.Infrastructure.Audit;
 using DataAPI.Models;
+using DataAPI.Services.Import;
 using Microsoft.EntityFrameworkCore;
 
 namespace DataAPI.Services;
 
 /// <summary>
-/// Запланированный импорт по настройкам каждой активной организации.
+/// Запланированный импорт по единой настройке импорта каждой активной организации.
 /// Каждая организация обрабатывается в отдельной области DI с её контекстом,
 /// поэтому импорт затрагивает только её данные. Интервал повтора
-/// (RepeatIntervalSeconds) и число попыток учитываются для пары «организация — тип данных».
+/// (RepeatIntervalSeconds) и число попыток учитываются для каждой организации.
+/// Неизменённые файлы (SkipUnchanged) повторно не загружаются.
 /// </summary>
 public class ImportSchedulerService : BackgroundService
 {
-    private static readonly string[] EntityTypes = ["Branch", "Unit", "ProductGroup", "ProductCategory", "Product", "Flow", "Stock"];
-
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly AuditLogger _audit;
     private readonly IConfiguration _configuration;
     private readonly ILogger<ImportSchedulerService> _logger;
 
-    private readonly ConcurrentDictionary<(Guid Organization, string Entity), ScheduleState> _state = new();
+    private readonly ConcurrentDictionary<Guid, ScheduleState> _state = new();
 
     public ImportSchedulerService(
         IServiceScopeFactory scopeFactory,
@@ -87,24 +87,17 @@ public class ImportSchedulerService : BackgroundService
                 .LoadAsync(organizationId, cancellationToken);
         }
 
-        foreach (var entityType in EntityTypes)
+        if (IsDue(organizationId, settings.Import))
         {
-            var importSettings = SettingsController.Select(settings, entityType);
-
-            if (!IsDue(organizationId, entityType, importSettings))
-            {
-                continue;
-            }
-
-            await RunAsync(organizationId, organizationName, entityType, importSettings, cancellationToken);
+            await RunAsync(organizationId, organizationName, settings.Import, cancellationToken);
         }
     }
 
-    private bool IsDue(Guid organizationId, string entityType, ImportSettings settings)
+    private bool IsDue(Guid organizationId, ImportSettings settings)
     {
         var schedule = settings.Schedule;
 
-        if (!settings.IsEnabled || !schedule.IsEnabled || string.IsNullOrWhiteSpace(settings.FilePath))
+        if (!settings.IsEnabled || !schedule.IsEnabled || string.IsNullOrWhiteSpace(settings.Path))
         {
             return false;
         }
@@ -130,7 +123,7 @@ public class ImportSchedulerService : BackgroundService
             return false;
         }
 
-        var state = _state.GetOrAdd((organizationId, entityType), _ => new ScheduleState());
+        var state = _state.GetOrAdd(organizationId, _ => new ScheduleState());
 
         // После исчерпания попыток (при StopOnError) — до следующего дня.
         if (state.StoppedUntil is { } stoppedUntil && now < stoppedUntil)
@@ -146,11 +139,10 @@ public class ImportSchedulerService : BackgroundService
     private async Task RunAsync(
         Guid organizationId,
         string organizationName,
-        string entityType,
         ImportSettings settings,
         CancellationToken cancellationToken)
     {
-        var state = _state.GetOrAdd((organizationId, entityType), _ => new ScheduleState());
+        var state = _state.GetOrAdd(organizationId, _ => new ScheduleState());
         state.LastRun = DateTime.Now;
 
         var actor = new TenantContext();
@@ -158,23 +150,31 @@ public class ImportSchedulerService : BackgroundService
 
         try
         {
-            ImportPathGuard.Check(settings.FilePath, _configuration);
-
             await using var scope = CreateTenantScope(organizationId);
 
-            var count = await scope.ServiceProvider
-                .GetRequiredService<DataImportService>()
-                .ImportAsync(entityType, settings, cancellationToken);
+            var results = await scope.ServiceProvider
+                .GetRequiredService<ImportRunner>()
+                .RunConfiguredAsync(settings, "Schedule", dryRun: false, settings.SkipUnchanged, cancellationToken);
+
+            var failed = results.FirstOrDefault(r => !r.Success);
+
+            if (failed is not null)
+            {
+                throw new ImportFormatException(string.Join("; ", failed.Errors.Take(5)));
+            }
 
             state.Failures = 0;
 
-            _audit.Write(AuditLevel.Information, "Импорт по расписанию",
-                $"Импорт «{ImportNames.Name(entityType)}» по расписанию: загружено {count}",
-                actor, ImportNames.Name(entityType), entityType, settings.FilePath);
+            foreach (var result in results.Where(r => !r.Skipped))
+            {
+                _audit.Write(result.Warnings.Count > 0 ? AuditLevel.Warning : AuditLevel.Information, "Импорт по расписанию",
+                    $"Импорт по расписанию из {string.Join(", ", result.Files)}: {result.Summary()}",
+                    actor, "Импорт", settings.Path, string.Join(Environment.NewLine, result.Warnings));
 
-            _logger.LogInformation(
-                "Запланированный импорт {EntityType} организации {Organization} завершён. Загружено записей: {Count}.",
-                entityType, organizationName, count);
+                _logger.LogInformation(
+                    "Запланированный импорт организации {Organization}: {Summary}.",
+                    organizationName, result.Summary());
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -190,13 +190,13 @@ public class ImportSchedulerService : BackgroundService
             }
 
             _audit.Write(AuditLevel.Error, "Импорт по расписанию",
-                $"Ошибка импорта «{ImportNames.Name(entityType)}» по расписанию: {ex.Message}"
+                $"Ошибка импорта по расписанию из {settings.Path}: {ex.Message}"
                 + (stop ? $". Попытки исчерпаны ({attempts}), импорт приостановлен до завтра" : string.Empty),
-                actor, ImportNames.Name(entityType), entityType, ex.ToString());
+                actor, "Импорт", settings.Path, ex.ToString());
 
             _logger.LogError(ex,
-                "Ошибка запланированного импорта {EntityType} организации {Organization}.",
-                entityType, organizationName);
+                "Ошибка запланированного импорта организации {Organization}.",
+                organizationName);
         }
     }
 

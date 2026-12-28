@@ -8,7 +8,8 @@
 <h1>Настройки</h1>
 
 <PageHint Summary="параметры импорта и анализа для вашей организации.">
-    <li>Для каждого справочника укажите путь к файлу и тип (CSV, JSON, XML). «Загрузить сейчас» запускает импорт сразу, «Расписание» — по времени.</li>
+    <li>Импорт настраивается одним блоком: источник (файл или каталог), режим загрузки, разделы и расписание. Все справочники и регистры могут приходить в одном файле пакета обмена JSON, XML или ZIP с CSV.</li>
+    <li>«Проверить» читает файл и проверяет данные без записи, «Загрузить сейчас» загружает из источника, а файл с компьютера можно выбрать и загрузить прямо со страницы. Образцы файлов есть в заголовке блока импорта.</li>
     <li>В блоках анализа задаются период истории, период закупки, уровень сервиса и кто видит расчёт рекомендаций.</li>
     <li>Разделы «Аномальные продажи» и «ABC/XYZ-анализ» задают пороги по умолчанию для отчётов.</li>
     <li>После изменений нажмите «Сохранить», «Отменить» возвращает сохранённые значения. Изменять настройки могут менеджеры и администраторы.</li>
@@ -201,69 +202,9 @@
     </div>
 </div>
 
-<div class="card mb-4">
-    <div class="card-header fw-semibold">
-        Импорт данных
-    </div>
-
-    <div class="row g-3">
-        <div class="col-md-4">
-            <ImportSettingsCard Title="Товары"
-                                EntityType="Product"
-                                Settings="settings.Product"
-                                OnScheduleClicked="() => OpenScheduleModalAsync(settings.Product, nameof(Product))"
-                                OnImportClicked="() => ImportNowAsync(nameof(Product))" />
-        </div>
-
-        <div class="col-md-4">
-            <ImportSettingsCard Title="Группы товаров"
-                                EntityType="ProductGroup"
-                                Settings="settings.ProductGroup"
-                                OnScheduleClicked='() => OpenScheduleModalAsync(settings.ProductGroup, "ProductGroup")'
-                                OnImportClicked='() => ImportNowAsync("ProductGroup")' />
-        </div>
-
-        <div class="col-md-4">
-            <ImportSettingsCard Title="Категории товаров"
-                                EntityType="ProductCategory"
-                                Settings="settings.ProductCategory"
-                                OnScheduleClicked='() => OpenScheduleModalAsync(settings.ProductCategory, "ProductCategory")'
-                                OnImportClicked='() => ImportNowAsync("ProductCategory")' />
-        </div>
-
-        <div class="col-md-4">
-            <ImportSettingsCard Title="Движения"
-                                EntityType="Flow"
-                                Settings="settings.Flow"
-                                OnScheduleClicked="() => OpenScheduleModalAsync(settings.Flow, nameof(Flow))"
-                                OnImportClicked="() => ImportNowAsync(nameof(Flow))" />
-        </div>
-
-        <div class="col-md-4">
-            <ImportSettingsCard Title="Остатки"
-                                EntityType="Stock"
-                                Settings="settings.Stock"
-                                OnScheduleClicked="() => OpenScheduleModalAsync(settings.Stock, nameof(Stock))"
-                                OnImportClicked="() => ImportNowAsync(nameof(Stock))" />
-        </div>
-
-        <div class="col-md-4">
-            <ImportSettingsCard Title="Филиалы"
-                                EntityType="Branch"
-                                Settings="settings.Branch"
-                                OnScheduleClicked='() => OpenScheduleModalAsync(settings.Branch, nameof(Branch))'
-                                OnImportClicked='() => ImportNowAsync(nameof(Branch))' />
-        </div>
-
-        <div class="col-md-4">
-            <ImportSettingsCard Title="Единицы измерения"
-                                EntityType="Unit"
-                                Settings="settings.Unit"
-                                OnScheduleClicked='() => OpenScheduleModalAsync(settings.Unit, nameof(Unit))'
-                                OnImportClicked='() => ImportNowAsync(nameof(Unit))' />
-        </div>
-    </div>
-</div>
+<ImportPanel Settings="settings.Import"
+             OnScheduleClicked="OpenScheduleModalAsync"
+             SaveBeforeRun="SaveBeforeImportAsync" />
 
 <AuthorizeView Roles="Administrator,Manager">
 <div class="d-flex justify-content-end gap-2">
@@ -295,7 +236,6 @@
     private ImportScheduleModal scheduleModal = default!;
     private ImportScheduleSettings editingSchedule = new();
     private string scheduleTitle = "Расписание импорта";
-    private string? editingEntityType;
 
     private string? errorMessage;
     private string? successMessage;
@@ -337,80 +277,29 @@
         }
     }
 
-    private async Task OpenScheduleModalAsync(
-        ImportSettings importSettings,
-        string entityType)
+    private async Task OpenScheduleModalAsync()
     {
-        editingEntityType = entityType;
-        editingSchedule = CloneSchedule(importSettings.Schedule);
-        scheduleTitle = $"Расписание импорта: {EntityTitle(entityType)}";
-
+        editingSchedule = CloneSchedule(settings.Import.Schedule);
         await scheduleModal.ShowAsync();
     }
 
     private async Task SaveScheduleAsync()
     {
-        if (editingEntityType == "Product")
-        {
-            settings.Product.Schedule = CloneSchedule(editingSchedule);
-        }
-        else if (editingEntityType == "Flow")
-        {
-            settings.Flow.Schedule = CloneSchedule(editingSchedule);
-        }
-        else if (editingEntityType == "Stock")
-        {
-            settings.Stock.Schedule = CloneSchedule(editingSchedule);
-        }
-        else if (editingEntityType == "Branch")
-        {
-            settings.Branch.Schedule = CloneSchedule(editingSchedule);
-        }
-        else if (editingEntityType == "Unit")
-        {
-            settings.Unit.Schedule = CloneSchedule(editingSchedule);
-        }
-        else if (editingEntityType == "ProductGroup")
-        {
-            settings.ProductGroup.Schedule = CloneSchedule(editingSchedule);
-        }
-        else if (editingEntityType == "ProductCategory")
-        {
-            settings.ProductCategory.Schedule = CloneSchedule(editingSchedule);
-        }
+        settings.Import.Schedule = CloneSchedule(editingSchedule);
 
         await SaveSettingsAsync();
 
-        successMessage = "Расписание сохранено.";
-    }
-
-    private async Task ImportNowAsync(string entityType)
-    {
-        try
+        if (errorMessage is null)
         {
-            await Api.ImportNowAsync(entityType);
-
-            successMessage = $"Импорт «{EntityTitle(entityType)}» запущен.";
-            errorMessage = null;
-        }
-        catch (HttpRequestException)
-        {
-            errorMessage = $"Не удалось запустить импорт «{EntityTitle(entityType)}».";
-            successMessage = null;
+            successMessage = "Расписание сохранено.";
         }
     }
 
-    private static string EntityTitle(string entityType) => entityType switch
+    private async Task<bool> SaveBeforeImportAsync()
     {
-        "Product" => "Товары",
-        "ProductGroup" => "Группы товаров",
-        "ProductCategory" => "Категории товаров",
-        "Flow" => "Движения",
-        "Stock" => "Остатки",
-        "Branch" => "Филиалы",
-        "Unit" => "Единицы измерения",
-        _ => entityType
-    };
+        await SaveSettingsAsync();
+        return errorMessage is null;
+    }
 
     private static ImportScheduleSettings CloneSchedule(
         ImportScheduleSettings source)

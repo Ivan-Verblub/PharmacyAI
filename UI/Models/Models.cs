@@ -173,41 +173,5 @@ public class IntegrationSettings
     public AnalysisSettings Analysis { get; set; } = new();
     public AnomalySettings Anomalies { get; set; } = new();
     public AbcXyzSettings AbcXyz { get; set; } = new();
-    public ImportSettings Product { get; set; } = new();
-    public ImportSettings ProductGroup { get; set; } = new();
-    public ImportSettings ProductCategory { get; set; } = new();
-    public ImportSettings Flow { get; set; } = new();
-    public ImportSettings Stock { get; set; } = new();
-    public ImportSettings Branch { get; set; } = new();
-    public ImportSettings Unit { get; set; } = new();
-}
-
-public class ImportSettings
-{
-    public string FilePath { get; set; } = string.Empty;
-    public string FileType { get; set; } = "Csv";
-    public bool IsEnabled { get; set; }
-    public ImportScheduleSettings Schedule { get; set; } = new();
-}
-
-public class ImportScheduleSettings
-{
-    public bool IsEnabled { get; set; }
-
-    public List<string> DaysOfWeek { get; set; } = [];
-
-    public TimeOnly StartTime { get; set; } = new(8, 0);
-    public TimeOnly EndTime { get; set; } = new(18, 0);
-
-    public int RepeatIntervalSeconds { get; set; } = 60;
-
-    public string RepeatMode { get; set; } = "Interval";
-
-    public int? EveryDays { get; set; }
-    public int? DayOfMonth { get; set; }
-
-    public bool SkipHolidays { get; set; }
-    public bool RunImmediatelyAfterSave { get; set; }
-    public bool StopOnError { get; set; }
-    public int MaxAttempts { get; set; } = 3;
+    public ImportSettings Import { get; set; } = new();
 }

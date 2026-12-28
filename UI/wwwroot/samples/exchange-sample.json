@@ -1,0 +1,162 @@
+{
+  "format": "PharmacyAI.Exchange",
+  "version": 1,
+  "createdAt": "2026-12-28T09:00:00+03:00",
+  "source": "1С:Розница",
+  "mode": "Full",
+  "sections": {
+    "units": [
+      {
+        "id": "unit-pcs",
+        "code": "796",
+        "name": "Штука",
+        "shortName": "шт"
+      },
+      {
+        "id": "unit-pack",
+        "code": "778",
+        "name": "Упаковка",
+        "shortName": "уп"
+      }
+    ],
+    "branches": [
+      {
+        "id": "branch-main",
+        "code": "001",
+        "name": "Основной",
+        "address": "г. Мурманск, пр. Ленина, 1",
+        "isActive": true
+      },
+      {
+        "id": "branch-north",
+        "code": "002",
+        "name": "Аптека Север",
+        "address": "г. Мурманск, ул. Северная, 5",
+        "isActive": true
+      }
+    ],
+    "productGroups": [
+      {
+        "id": "g-med",
+        "code": "01",
+        "name": "Лекарственные средства",
+        "parentId": null,
+        "sortOrder": 1
+      },
+      {
+        "id": "g-analg",
+        "code": "0101",
+        "name": "Анальгетики",
+        "parentId": "g-med",
+        "sortOrder": 1
+      },
+      {
+        "id": "g-vit",
+        "code": "02",
+        "name": "Витамины",
+        "parentId": null,
+        "sortOrder": 2
+      }
+    ],
+    "productCategories": [
+      {
+        "id": "c-otc",
+        "code": "OTC",
+        "name": "Безрецептурные",
+        "description": "Отпуск без рецепта"
+      },
+      {
+        "id": "c-rx",
+        "code": "RX",
+        "name": "Рецептурные",
+        "description": "Отпуск по рецепту"
+      }
+    ],
+    "products": [
+      {
+        "id": "p-paracetamol",
+        "name": "Парацетамол 500 мг №20",
+        "deliveryDays": 3,
+        "storageLife": 1095,
+        "unitId": "unit-pcs",
+        "purchaseUnitId": "unit-pack",
+        "purchaseUnitRatio": 10,
+        "minPurchaseQuantity": 5,
+        "groupId": "g-analg",
+        "categoryId": "c-otc",
+        "price": 45.9
+      },
+      {
+        "id": "p-vitc",
+        "name": "Витамин C 500 мг №30",
+        "deliveryDays": 5,
+        "storageLife": 730,
+        "unitId": "unit-pcs",
+        "purchaseUnitRatio": 1,
+        "minPurchaseQuantity": 0,
+        "groupId": "g-vit",
+        "categoryId": "c-otc",
+        "price": 129.0
+      }
+    ],
+    "stocks": [
+      {
+        "id": "s-1",
+        "productId": "p-paracetamol",
+        "branchId": "branch-main",
+        "quantity": 42,
+        "reserve": 2,
+        "transit": 10
+      },
+      {
+        "id": "s-2",
+        "productId": "p-vitc",
+        "branchId": "branch-north",
+        "quantity": 15,
+        "reserve": 0,
+        "transit": 0
+      }
+    ],
+    "flows": {
+      "mode": "Period",
+      "from": "2026-12-01",
+      "to": "2026-12-27",
+      "branches": [
+        "branch-main",
+        "branch-north"
+      ],
+      "items": [
+        {
+          "id": "f-1",
+          "date": "2026-12-01",
+          "productId": "p-paracetamol",
+          "branchId": "branch-main",
+          "quantityIncome": 50,
+          "quantityOutcome": 0,
+          "reserveIncome": 0,
+          "reserveOutcome": 0
+        },
+        {
+          "id": "f-2",
+          "date": "2026-12-02",
+          "productId": "p-paracetamol",
+          "branchId": "branch-main",
+          "quantityIncome": 0,
+          "quantityOutcome": 8,
+          "reserveIncome": 0,
+          "reserveOutcome": 0
+        },
+        {
+          "id": "f-3",
+          "date": "2026-12-02",
+          "productId": "p-vitc",
+          "branchId": "branch-north",
+          "quantityIncome": 0,
+          "quantityOutcome": 3,
+          "reserveIncome": 0,
+          "reserveOutcome": 0
+        }
+      ]
+    }
+  }
+}

@@ -16,13 +16,11 @@ public class IntegrationSettings
     /// <summary>Параметры ABC/XYZ-анализа по умолчанию.</summary>
     public AbcXyzSettings AbcXyz { get; set; } = new();
 
-    public ImportSettings ProductGroup { get; set; } = new();
-    public ImportSettings ProductCategory { get; set; } = new();
-    public ImportSettings Product { get; set; } = new();
-    public ImportSettings Flow { get; set; } = new();
-    public ImportSettings Stock { get; set; } = new();
-    public ImportSettings Branch { get; set; } = new();
-    public ImportSettings Unit { get; set; } = new();
+    /// <summary>
+    /// Импорт данных: один источник (файл или каталог), одно расписание,
+    /// пакет обмена PharmacyAI.Exchange со всеми разделами (см. docs/import-format.md).
+    /// </summary>
+    public ImportSettings Import { get; set; } = new();
 }
 
 /// <summary>Настройки ИИ-модели (общие для системы, задаются в админ-панели).</summary>
@@ -149,12 +147,84 @@ public static class XyzPeriodicities
     public static bool IsValid(string? value) => value is Week or Month;
 }
 
+/// <summary>Единая настройка импорта данных организации.</summary>
 public class ImportSettings
 {
-    public string FilePath { get; set; } = string.Empty;
-    public string FileType { get; set; } = "Csv";
+    /// <summary>Импорт по расписанию включён.</summary>
     public bool IsEnabled { get; set; }
+
+    /// <summary>File — один файл (JSON, XML, ZIP или CSV одного раздела); Folder — каталог с файлами.</summary>
+    public string SourceType { get; set; } = ImportSourceTypes.File;
+
+    /// <summary>Путь к файлу или каталогу.</summary>
+    public string Path { get; set; } = string.Empty;
+
+    /// <summary>Маски файлов каталога через «;».</summary>
+    public string FileMask { get; set; } = "*.json;*.xml;*.zip;*.csv";
+
+    /// <summary>Что делать с файлами каталога после загрузки: Keep, Move (в подкаталоги processed/error), Delete.</summary>
+    public string AfterImport { get; set; } = ImportAfterActions.Keep;
+
+    /// <summary>Не загружать повторно по расписанию файлы, которые не изменились с прошлой успешной загрузки.</summary>
+    public bool SkipUnchanged { get; set; } = true;
+
+    /// <summary>Режим разделов, для которых он не указан в файле: Full — замена, Merge — добавление и обновление.</summary>
+    public string DefaultMode { get; set; } = ImportModes.Full;
+
+    /// <summary>Кодировка CSV: Auto (UTF-8, при ошибке — Windows-1251), utf-8, windows-1251.</summary>
+    public string Encoding { get; set; } = "Auto";
+
+    /// <summary>Разделитель CSV: Auto, «;», «,», «\t», «|».</summary>
+    public string CsvDelimiter { get; set; } = "Auto";
+
+    /// <summary>Загружаемые разделы. Разделы, которых нет в списке, пропускаются, даже если есть в файле.</summary>
+    public List<string> Sections { get; set; } = [.. DataAPI.Services.Import.ImportSections.All];
+
+    /// <summary>
+    /// Имена файлов разделов, если они отличаются от стандартных (products.csv и т. п.):
+    /// раздел → имя файла без каталога. Нужен для файлов прежнего формата.
+    /// </summary>
+    public Dictionary<string, string> FileNames { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     public ImportScheduleSettings Schedule { get; set; } = new();
+}
+
+public static class ImportSourceTypes
+{
+    public const string File = "File";
+    public const string Folder = "Folder";
+
+    public static bool IsValid(string? value) => value is File or Folder;
+}
+
+public static class ImportAfterActions
+{
+    public const string Keep = "Keep";
+    public const string Move = "Move";
+    public const string Delete = "Delete";
+
+    public static bool IsValid(string? value) => value is Keep or Move or Delete;
+}
+
+public static class ImportModes
+{
+    /// <summary>Полная замена данных раздела.</summary>
+    public const string Full = "Full";
+
+    /// <summary>Добавление новых и обновление существующих записей по Id, удаление — по списку delete.</summary>
+    public const string Merge = "Merge";
+
+    /// <summary>Только движения: замена движений за период from–to (по филиалам, если указаны).</summary>
+    public const string Period = "Period";
+
+    public static string? Normalize(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "full" or "replace" or "полная" or "замена" => Full,
+        "merge" or "upsert" or "incremental" or "update" or "обновление" or "дополнение" => Merge,
+        "period" or "период" => Period,
+        null or "" => null,
+        _ => throw new FormatException($"Неизвестный режим загрузки «{value}». Допустимо: Full, Merge, Period.")
+    };
 }
 
 public class ImportScheduleSettings

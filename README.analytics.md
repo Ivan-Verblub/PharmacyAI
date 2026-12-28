@@ -8,13 +8,7 @@
 - Категория — плоский классификатор (например, Рецептурные / Безрецептурные / Парафармацевтика).
 - Товар относится к одной группе и одной категории, у товара появилась цена (используется в ABC по сумме).
 
-Колонки файлов импорта (имена файлов задаются в настройках организации, разделы `ProductGroup` и `ProductCategory`):
-
-| Сущность | Колонки |
-|---|---|
-| ProductGroup | Id, Code, Name, ParentId, SortOrder |
-| ProductCategory | Id, Code, Name, Description |
-| Product | прежние колонки + GroupId, CategoryId, Price |
+Группы, категории и товары загружаются разделами `productGroups`, `productCategories` и `products` единого пакета обмена. Формат пакета, поля и режимы описаны в [docs/import-format.md](docs/import-format.md).
 
 API: `api/productgroups` (CRUD, `GET /tree`), `api/productcategories` (CRUD, `GET /paged`), `api/products` — фильтры `groupId`, `categoryId`.
 
