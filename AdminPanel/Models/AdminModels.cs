@@ -236,3 +236,32 @@ public sealed class LoggingSettings
     public bool LogReadOperations { get; set; } = true;
     public int RetentionDays { get; set; } = 180;
 }
+
+/// <summary>Почтовый сервер для отправки заказов поставщикам (общий для всех организаций).</summary>
+public sealed class SmtpSettings
+{
+    public bool Enabled { get; set; }
+    public string Host { get; set; } = string.Empty;
+    public int Port { get; set; } = 587;
+
+    /// <summary>Auto, StartTls, SslOnConnect, None.</summary>
+    public string Security { get; set; } = "Auto";
+
+    public string UserName { get; set; } = string.Empty;
+
+    /// <summary>Пароль не возвращается сервером; пустое значение при сохранении оставляет прежний.</summary>
+    public string Password { get; set; } = string.Empty;
+
+    public bool HasPassword { get; set; }
+    public string FromAddress { get; set; } = string.Empty;
+    public string FromName { get; set; } = string.Empty;
+    public int TimeoutSeconds { get; set; } = 30;
+    public bool IsConfigured { get; set; }
+}
+
+public sealed class SmtpTestRequest
+{
+    public SmtpSettings Settings { get; set; } = new();
+    public string To { get; set; } = string.Empty;
+}
+

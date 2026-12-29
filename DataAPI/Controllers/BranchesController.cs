@@ -152,6 +152,7 @@ public class BranchesController : ControllerBase
         existing.Name = branch.Name;
         existing.Address = branch.Address;
         existing.IsActive = branch.IsActive;
+        existing.Gln = branch.Gln?.Trim() ?? string.Empty;
 
         await _db.SaveChangesAsync(cancellationToken);
 

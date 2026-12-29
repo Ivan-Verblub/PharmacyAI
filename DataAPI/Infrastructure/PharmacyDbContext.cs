@@ -38,6 +38,8 @@ public class PharmacyDbContext : DbContext
     public DbSet<Supplier> Suppliers => Set<Supplier>();
     public DbSet<SupplierPrice> SupplierPrices => Set<SupplierPrice>();
     public DbSet<ProductSupplier> ProductSuppliers => Set<ProductSupplier>();
+    public DbSet<PurchaseOrder> PurchaseOrders => Set<PurchaseOrder>();
+    public DbSet<PurchaseOrderLine> PurchaseOrderLines => Set<PurchaseOrderLine>();
 
     public DbSet<Organization> Organizations => Set<Organization>();
     public DbSet<OrganizationContact> OrganizationContacts => Set<OrganizationContact>();
@@ -76,6 +78,32 @@ public class PharmacyDbContext : DbContext
         ConfigureTenantEntity<Supplier>(modelBuilder, "suppliers");
         ConfigureTenantEntity<SupplierPrice>(modelBuilder, "supplier_prices");
         ConfigureTenantEntity<ProductSupplier>(modelBuilder, "product_suppliers");
+        ConfigureTenantEntity<PurchaseOrder>(modelBuilder, "purchase_orders");
+        ConfigureTenantEntity<PurchaseOrderLine>(modelBuilder, "purchase_order_lines");
+
+        modelBuilder.Entity<PurchaseOrder>(e =>
+        {
+            e.Property(x => x.Amount).HasColumnType("numeric(18,2)");
+            e.Ignore(x => x.DisplayNumber);
+            e.Ignore(x => x.IsOpen);
+
+            // История хранится jsonb; при изменении присваивается новый список.
+            e.Property(x => x.History)
+                .HasColumnType("jsonb")
+                .HasConversion(
+                    v => System.Text.Json.JsonSerializer.Serialize(v, (System.Text.Json.JsonSerializerOptions?)null),
+                    v => System.Text.Json.JsonSerializer.Deserialize<List<PurchaseOrderEvent>>(v, (System.Text.Json.JsonSerializerOptions?)null) ?? new List<PurchaseOrderEvent>(),
+                    new Microsoft.EntityFrameworkCore.ChangeTracking.ValueComparer<List<PurchaseOrderEvent>>(
+                        (a, b) => ReferenceEquals(a, b),
+                        v => v.GetHashCode(),
+                        v => v));
+        });
+
+        modelBuilder.Entity<PurchaseOrderLine>(e =>
+        {
+            e.Property(x => x.Price).HasColumnType("numeric(18,2)");
+            e.Property(x => x.Amount).HasColumnType("numeric(18,2)");
+        });
 
         modelBuilder.Entity<Supplier>(e =>
         {

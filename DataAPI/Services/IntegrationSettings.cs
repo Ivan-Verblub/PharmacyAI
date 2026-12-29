@@ -19,6 +19,12 @@ public class IntegrationSettings
     /// <summary>Подбор поставщиков для рекомендаций.</summary>
     public SupplierSelectionSettings Suppliers { get; set; } = new();
 
+    /// <summary>Учёт сезонности спроса в прогнозе.</summary>
+    public SeasonalitySettings Seasonality { get; set; } = new();
+
+    /// <summary>Заказы поставщикам: отправка по почте и через ЭДО.</summary>
+    public PurchaseOrderSettings Orders { get; set; } = new();
+
     /// <summary>
     /// Импорт данных: один источник (файл или каталог), одно расписание,
     /// пакет обмена PharmacyAI.Exchange со всеми разделами (см. docs/import-format.md).
@@ -34,6 +40,31 @@ public class AiSettings
     public string Model { get; set; } = "gemma4:31b";
     public string BaseUrl { get; set; } = "http://localhost:11434/v1/";
     public int TimeoutSeconds { get; set; } = 60;
+}
+
+/// <summary>Почтовый сервер для отправки заказов поставщикам (общий, задаётся в админ-панели).</summary>
+public class SmtpSettings
+{
+    public bool Enabled { get; set; }
+    public string Host { get; set; } = string.Empty;
+    public int Port { get; set; } = 587;
+
+    /// <summary>Auto | StartTls | SslOnConnect | None.</summary>
+    public string Security { get; set; } = "Auto";
+
+    public string UserName { get; set; } = string.Empty;
+
+    /// <summary>Пароль. В ответах API не возвращается (см. HasPassword).</summary>
+    public string Password { get; set; } = string.Empty;
+
+    /// <summary>Пароль сохранён (заполняется сервером при чтении).</summary>
+    public bool HasPassword { get; set; }
+
+    public string FromAddress { get; set; } = string.Empty;
+    public string FromName { get; set; } = "PharmacyAI";
+    public int TimeoutSeconds { get; set; } = 30;
+
+    public bool IsConfigured => Enabled && !string.IsNullOrWhiteSpace(Host) && !string.IsNullOrWhiteSpace(FromAddress);
 }
 
 /// <summary>Настройки журнала действий пользователей (задаются в админ-панели).</summary>
@@ -65,6 +96,115 @@ public class AnalysisSettings
     /// All — всем пользователям организации, Editors — администраторам и менеджерам.
     /// </summary>
     public string CalculationVisibility { get; set; } = CalculationVisibilityModes.All;
+
+    /// <summary>
+    /// Источник товара в пути: Stocks — колонка «в пути» из остатков (1С),
+    /// Orders — открытые заказы поставщикам, Max — большее из двух, Sum — сумма.
+    /// </summary>
+    public string TransitSource { get; set; } = TransitSources.Max;
+}
+
+public static class TransitSources
+{
+    public const string Stocks = "Stocks";
+    public const string Orders = "Orders";
+    public const string Max = "Max";
+    public const string Sum = "Sum";
+
+    public static bool IsValid(string? value) => value is Stocks or Orders or Max or Sum;
+
+    public static string Title(string? value) => value switch
+    {
+        Stocks => "Из остатков (1С)",
+        Orders => "Из заказов поставщикам",
+        Max => "Большее из двух",
+        Sum => "Сумма",
+        _ => value ?? string.Empty
+    };
+}
+
+/// <summary>
+/// Сезонность спроса. В режиме Yearly индексы месяцев считаются по истории продаж
+/// за несколько лет (метод отношения к скользящей средней), базовый спрос периода анализа
+/// очищается от сезонности и умножается на индексы месяцев периода закупки.
+/// </summary>
+public class SeasonalitySettings
+{
+    /// <summary>Off — без сезонности месяцев, Window — только по периоду анализа (прежний режим), Yearly — годовой профиль.</summary>
+    public string Mode { get; set; } = SeasonalityModes.Yearly;
+
+    /// <summary>Глубина истории для годового профиля, лет (1–5).</summary>
+    public int HistoryYears { get; set; } = 2;
+
+    /// <summary>Auto — профиль товара, при нехватке истории — профиль группы; Product — только товара; Group — только группы.</summary>
+    public string Level { get; set; } = SeasonalityLevels.Auto;
+
+    /// <summary>Минимум полных месяцев истории для собственного профиля товара.</summary>
+    public int MinMonths { get; set; } = 12;
+
+    /// <summary>Сила учёта α (0–1): K = 1 + α × (Kсыр − 1).</summary>
+    public double Strength { get; set; } = 0.8;
+
+    /// <summary>Нижняя граница индекса месяца.</summary>
+    public double MinIndex { get; set; } = 0.5;
+
+    /// <summary>Верхняя граница индекса месяца.</summary>
+    public double MaxIndex { get; set; } = 2.5;
+
+    /// <summary>Учитывать сезонность по дням недели (по периоду анализа).</summary>
+    public bool UseWeekday { get; set; } = true;
+}
+
+public static class SeasonalityModes
+{
+    public const string Off = "Off";
+    public const string Window = "Window";
+    public const string Yearly = "Yearly";
+
+    public static bool IsValid(string? value) => value is Off or Window or Yearly;
+}
+
+public static class SeasonalityLevels
+{
+    public const string Auto = "Auto";
+    public const string Product = "Product";
+    public const string Group = "Group";
+
+    public static bool IsValid(string? value) => value is Auto or Product or Group;
+}
+
+/// <summary>Отправка заказов поставщикам (настройки организации).</summary>
+public class PurchaseOrderSettings
+{
+    /// <summary>Тема письма. Подстановки: {number}, {date}, {organization}, {supplier}, {branch}, {amount}.</summary>
+    public string EmailSubject { get; set; } = "Заказ {number} от {date} — {organization}";
+
+    /// <summary>Текст письма (те же подстановки, плюс {expected}).</summary>
+    public string EmailBody { get; set; } =
+        "Здравствуйте.\n\nНаправляем заказ {number} от {date} на сумму {amount} руб.\n" +
+        "Адрес доставки: {branch}.\nОжидаемая дата поставки: {expected}.\n\n" +
+        "Просим подтвердить заказ ответным письмом.\n\nС уважением,\n{organization}";
+
+    /// <summary>Адрес для ответов поставщика (Reply-To). Пусто — адрес отправителя.</summary>
+    public string ReplyTo { get; set; } = string.Empty;
+
+    /// <summary>Скрытая копия каждого отправленного заказа.</summary>
+    public string CopyTo { get; set; } = string.Empty;
+
+    public bool AttachPdf { get; set; } = true;
+    public bool AttachExcel { get; set; } = true;
+
+    /// <summary>GLN организации-покупателя для ЭДО.</summary>
+    public string BuyerGln { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Каталог исходящих документов ЭДО на сервере API. Файлы ORDERS забирает
+    /// коннектор оператора ЭДО (Контур.EDI, СБИС, Такском и т. п.).
+    /// </summary>
+    public string EdiOutboxFolder { get; set; } = string.Empty;
+
+    /// <summary>Переводить отправленный заказ в статус «В пути» сразу (без подтверждения поставщика).</summary>
+    public bool MarkInTransitOnSend { get; set; }
 }
 
 public static class CalculationVisibilityModes

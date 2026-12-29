@@ -369,4 +369,112 @@ public class ApiClient
 
         return await response.Content.ReadFromJsonAsync<PurchaseReport>() ?? new PurchaseReport();
     }
+
+    // ---------- Заказы поставщикам ----------
+
+    public async Task<List<PurchaseOrderStatusSummary>> GetOrderSummaryAsync(string? branchId, string? supplierId)
+    {
+        var url = "api/purchaseorders/summary?";
+
+        if (!string.IsNullOrWhiteSpace(branchId))
+        {
+            url += $"branchId={Uri.EscapeDataString(branchId)}&";
+        }
+
+        if (!string.IsNullOrWhiteSpace(supplierId))
+        {
+            url += $"supplierId={Uri.EscapeDataString(supplierId)}";
+        }
+
+        return await _http.GetFromJsonAsync<List<PurchaseOrderStatusSummary>>(url) ?? [];
+    }
+
+    public async Task<PurchaseOrderDetails?> GetOrderAsync(string id)
+    {
+        var response = await _http.GetAsync($"api/purchaseorders/{Uri.EscapeDataString(id)}");
+
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        await EnsureSuccessAsync(response);
+        return await response.Content.ReadFromJsonAsync<PurchaseOrderDetails>();
+    }
+
+    public Task<PurchaseOrder> CreateOrderAsync(CreatePurchaseOrderRequest request) =>
+        PostAsync<PurchaseOrder>("api/purchaseorders", request);
+
+    public Task<CreateOrdersResult> CreateOrdersFromRecommendationsAsync(CreateOrdersFromRecommendationsRequest request) =>
+        PostAsync<CreateOrdersResult>("api/purchaseorders/from-recommendations", request);
+
+    public async Task<PurchaseOrder> UpdateOrderAsync(string id, UpdatePurchaseOrderRequest request)
+    {
+        var response = await _http.PutAsJsonAsync($"api/purchaseorders/{Uri.EscapeDataString(id)}", request);
+        await EnsureSuccessAsync(response);
+        return await response.Content.ReadFromJsonAsync<PurchaseOrder>() ?? new PurchaseOrder();
+    }
+
+    public Task<PurchaseOrder> ChangeOrderStatusAsync(string id, ChangeOrderStatusRequest request) =>
+        PostAsync<PurchaseOrder>($"api/purchaseorders/{Uri.EscapeDataString(id)}/status", request);
+
+    public Task<PurchaseOrder> ReceiveOrderAsync(string id, ReceiveOrderRequest request) =>
+        PostAsync<PurchaseOrder>($"api/purchaseorders/{Uri.EscapeDataString(id)}/receive", request);
+
+    public async Task DeleteOrderAsync(string id)
+    {
+        var response = await _http.DeleteAsync($"api/purchaseorders/{Uri.EscapeDataString(id)}");
+        await EnsureSuccessAsync(response);
+    }
+
+    public async Task<OrderEmailDraft> GetOrderEmailDraftAsync(string id) =>
+        await _http.GetFromJsonAsync<OrderEmailDraft>($"api/purchaseorders/{Uri.EscapeDataString(id)}/email-draft")
+        ?? new OrderEmailDraft();
+
+    public Task<SendOrderResult> SendOrderAsync(string id, SendOrderRequest request) =>
+        PostAsync<SendOrderResult>($"api/purchaseorders/{Uri.EscapeDataString(id)}/send", request);
+
+    /// <summary>Файл заказа (pdf, xlsx, xml): имя, тип и содержимое.</summary>
+    public async Task<(string FileName, string ContentType, byte[] Content)> GetOrderDocumentAsync(string id, string format)
+    {
+        var response = await _http.GetAsync($"api/purchaseorders/{Uri.EscapeDataString(id)}/document/{format}");
+        await EnsureSuccessAsync(response);
+
+        var fileName = response.Content.Headers.ContentDisposition?.FileNameStar
+                       ?? response.Content.Headers.ContentDisposition?.FileName?.Trim('"')
+                       ?? $"order.{format}";
+
+        return (fileName,
+            response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream",
+            await response.Content.ReadAsByteArrayAsync());
+    }
+
+    public async Task<SeasonalityReport> GetSeasonalityReportAsync(string? groupId, string? search, int? historyYears)
+    {
+        var url = "api/reports/seasonality?";
+
+        if (!string.IsNullOrWhiteSpace(groupId))
+        {
+            url += $"groupId={Uri.EscapeDataString(groupId)}&";
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            url += $"search={Uri.EscapeDataString(search)}&";
+        }
+
+        if (historyYears.HasValue)
+        {
+            url += $"historyYears={historyYears.Value}";
+        }
+
+        return await _http.GetFromJsonAsync<SeasonalityReport>(url) ?? new SeasonalityReport();
+    }
+
+    private async Task<T> PostAsync<T>(string url, object body) where T : new()
+    {
+        var response = await _http.PostAsJsonAsync(url, body);
+        await EnsureSuccessAsync(response);
+        return await response.Content.ReadFromJsonAsync<T>() ?? new T();
+    }
 }

@@ -1,0 +1,952 @@
+@page "/purchase-orders/{Id}"
+@rendermode InteractiveServer
+@using System.Globalization
+@using BlazorBootstrap
+@using UI.Models
+@using UI.Components.Shared
+@inject ApiClient Api
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+
+<PageTitle>@(details is null ? "Заказ поставщику" : $"Заказ {details.Order.DisplayNumber}")</PageTitle>
+
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+    <a href="purchase-orders" class="btn btn-sm btn-outline-secondary">← К списку</a>
+    <h1 class="mb-0">
+        Заказ поставщику @(details?.Order.DisplayNumber)
+    </h1>
+    @if (details is not null)
+    {
+        <span class="badge fs-6 @PurchaseOrders.StatusBadge(details.Order.Status)">@PurchaseOrderStatuses.Title(details.Order.Status)</span>
+        @if (Overdue)
+        {
+            <span class="badge fs-6 text-bg-danger">просрочен</span>
+        }
+    }
+</div>
+
+<PageHint Summary="карточка заказа: состав, отправка поставщику, приёмка и история.">
+    <li>В статусе «Черновик» можно менять количество, цену и комментарий строк, добавлять и удалять товары. Изменения сохраняются кнопкой «Сохранить».</li>
+    <li>«Отправить» — письмо поставщику с PDF и Excel (почта настраивается администратором в админ-панели) или XML-файл ORDERS для ЭДО в папку обмена. Вариант «Отметить отправленным» — если заказ передан по телефону или в личном кабинете.</li>
+    <li>После отправки заказ учитывается в расчёте как товар в пути. «В пути» — поставщик подтвердил и отгрузил.</li>
+    <li>«Принять» — фактическое количество по строкам; заказ закрывается статусом «Получен», недопоставка видна в колонке «Получено» и больше не считается товаром в пути (для допоставки создайте новый заказ). Флажок «Добавить в остатки» увеличивает остаток филиала.</li>
+    <li>PDF открывается в новой вкладке для печати, Excel и XML скачиваются файлом.</li>
+</PageHint>
+
+@if (message is not null)
+{
+    <div class="alert alert-success">@message</div>
+}
+
+@if (errorMessage is not null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+@if (details is null)
+{
+    @if (loaded && errorMessage is null)
+    {
+        <div class="alert alert-warning">Заказ не найден.</div>
+    }
+    else if (!loaded)
+    {
+        <div class="text-muted">Загрузка…</div>
+    }
+}
+else
+{
+    var order = details.Order;
+
+    <div class="row g-3 mb-3">
+        <div class="col-lg-8">
+            <div class="card h-100">
+                <div class="card-header">Реквизиты</div>
+                <div class="card-body">
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <div class="small text-muted">Поставщик</div>
+                            <div class="fw-semibold">@details.SupplierName</div>
+                            <div class="small text-muted">
+                                @PurchaseOrderChannels.Title(details.SupplierChannel)
+                                @if (!string.IsNullOrWhiteSpace(details.SupplierEmail))
+                                {
+                                    <span> · @details.SupplierEmail</span>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(details.SupplierGln))
+                                {
+                                    <span> · GLN @details.SupplierGln</span>
+                                }
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="small text-muted">Филиал (доставка)</div>
+                            <div class="fw-semibold">@details.BranchName</div>
+                            <div class="small text-muted">@details.BranchAddress</div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="small text-muted">Дата заказа</div>
+                            <div>@order.Date.ToString("dd.MM.yyyy")</div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <label class="small text-muted d-block" for="expectedDate">Ожидаемая поставка</label>
+                            @if (CanEditHeader)
+                            {
+                                <input id="expectedDate" class="form-control form-control-sm" type="date" @bind="expectedDate" />
+                            }
+                            else
+                            {
+                                <div class="@(Overdue ? "text-danger" : string.Empty)">@order.ExpectedDate?.ToString("dd.MM.yyyy")</div>
+                            }
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="small text-muted">Отправлен</div>
+                            <div>
+                                @if (order.SentAt is { } sentAt)
+                                {
+                                    @($"{sentAt.ToLocalTime():dd.MM.yyyy HH:mm}, {PurchaseOrderChannels.Title(order.SentVia)}")
+                                }
+                                else
+                                {
+                                    <span class="text-muted">—</span>
+                                }
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(order.SentTo))
+                            {
+                                <div class="small text-muted text-break">@order.SentTo</div>
+                            }
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="small text-muted">Получен</div>
+                            <div>@(order.ReceivedAt?.ToString("dd.MM.yyyy") ?? "—")</div>
+                        </div>
+                        <div class="col-12">
+                            <label class="small text-muted d-block" for="orderComment">Комментарий</label>
+                            @if (CanEditHeader)
+                            {
+                                <input id="orderComment" class="form-control form-control-sm" @bind="comment" />
+                            }
+                            else
+                            {
+                                <div>@(string.IsNullOrWhiteSpace(order.Comment) ? "—" : order.Comment)</div>
+                            }
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-lg-4">
+            <div class="card h-100">
+                <div class="card-header">Итого</div>
+                <div class="card-body">
+                    <div class="fs-4 fw-semibold">@Money(EditTotal)</div>
+                    <div class="small text-muted">Строк: @editLines.Count · Количество: @editLines.Sum(x => x.Quantity)</div>
+                    @if (details.SupplierMinOrderAmount > 0 && EditTotal < details.SupplierMinOrderAmount)
+                    {
+                        <div class="alert alert-warning small py-1 px-2 mt-2 mb-0">
+                            Сумма ниже минимального заказа поставщика (@Money(details.SupplierMinOrderAmount)).
+                        </div>
+                    }
+
+                    <div class="d-flex flex-wrap gap-2 mt-3">
+                        <Button Size="ButtonSize.Small" Color="ButtonColor.Secondary" Outline="true" Disabled="busy" @onclick="OpenPdfAsync">PDF</Button>
+                        <Button Size="ButtonSize.Small" Color="ButtonColor.Secondary" Outline="true" Disabled="busy" @onclick="@(() => DownloadAsync("xlsx"))">Excel</Button>
+                        <Button Size="ButtonSize.Small" Color="ButtonColor.Secondary" Outline="true" Disabled="busy" @onclick="@(() => DownloadAsync("xml"))">XML (ЭДО)</Button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <AuthorizeView Roles="Administrator,Manager">
+        <div class="d-flex flex-wrap gap-2 mb-3">
+            @if (IsDraft)
+            {
+                <Button Color="ButtonColor.Primary" Outline="true" Disabled="@(busy || !dirty)" @onclick="SaveAsync">Сохранить</Button>
+            }
+            @if (order.Status is PurchaseOrderStatuses.Draft or PurchaseOrderStatuses.Sent or PurchaseOrderStatuses.InTransit)
+            {
+                <Button Color="ButtonColor.Primary" Disabled="@(busy || editLines.Count == 0)" @onclick="OpenSendAsync">
+                    @(IsDraft ? "Отправить поставщику" : "Отправить повторно")
+                </Button>
+            }
+            @if (IsDraft)
+            {
+                <Button Color="ButtonColor.Secondary" Outline="true" Disabled="@(busy || editLines.Count == 0)"
+                        @onclick="@(() => ChangeStatusAsync(PurchaseOrderStatuses.Sent))">Отметить отправленным</Button>
+            }
+            @if (order.Status == PurchaseOrderStatuses.Sent)
+            {
+                <Button Color="ButtonColor.Warning" Outline="true" Disabled="busy" @onclick="@(() => ChangeStatusAsync(PurchaseOrderStatuses.InTransit))">В пути</Button>
+            }
+            @if (order.IsOpen)
+            {
+                <Button Color="ButtonColor.Success" Disabled="busy" @onclick="OpenReceiveAsync">Принять</Button>
+            }
+            @if (order.Status is PurchaseOrderStatuses.Sent)
+            {
+                <Button Color="ButtonColor.Secondary" Outline="true" Disabled="busy" @onclick="@(() => ChangeStatusAsync(PurchaseOrderStatuses.Draft))">Вернуть в черновик</Button>
+            }
+            @if (order.Status is PurchaseOrderStatuses.InTransit)
+            {
+                <Button Color="ButtonColor.Secondary" Outline="true" Disabled="busy" @onclick="@(() => ChangeStatusAsync(PurchaseOrderStatuses.Sent))">Не отгружен</Button>
+            }
+            @if (order.Status == PurchaseOrderStatuses.Cancelled)
+            {
+                <Button Color="ButtonColor.Secondary" Outline="true" Disabled="busy" @onclick="@(() => ChangeStatusAsync(PurchaseOrderStatuses.Draft))">Вернуть в черновик</Button>
+            }
+            @if (order.Status is PurchaseOrderStatuses.Draft or PurchaseOrderStatuses.Sent or PurchaseOrderStatuses.InTransit)
+            {
+                <Button Color="ButtonColor.Danger" Outline="true" Disabled="busy" @onclick="@(() => ChangeStatusAsync(PurchaseOrderStatuses.Cancelled))">Отменить</Button>
+            }
+            @if (order.Status is PurchaseOrderStatuses.Draft or PurchaseOrderStatuses.Cancelled)
+            {
+                <Button Color="ButtonColor.Danger" Outline="true" Disabled="busy" @onclick="DeleteAsync">Удалить</Button>
+            }
+        </div>
+    </AuthorizeView>
+
+    <div class="card mb-3">
+        <div class="card-header">Состав заказа</div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0 order-lines">
+                    <thead>
+                        <tr>
+                            <th>№</th>
+                            <th>Товар</th>
+                            <th class="text-end">Кол-во</th>
+                            @if (!IsDraft)
+                            {
+                                <th class="text-end">Получено</th>
+                            }
+                            <th class="text-end">Цена</th>
+                            <th class="text-end">Сумма</th>
+                            <th>Комментарий</th>
+                            @if (CanEditLines)
+                            {
+                                <th></th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @for (var i = 0; i < editLines.Count; i++)
+                        {
+                            var line = editLines[i];
+                            var index = i;
+                            <tr>
+                                <td data-label="№">@(i + 1)</td>
+                                <td data-label="Товар">
+                                    <div>@line.ProductName</div>
+                                    <div class="small text-muted">
+                                        @line.ProductId
+                                        @if (!string.IsNullOrWhiteSpace(line.SupplierProductCode))
+                                        {
+                                            <span> · код пост. @line.SupplierProductCode</span>
+                                        }
+                                        @if (line.RecommendationId is not null)
+                                        {
+                                            <span> · из рекомендации</span>
+                                        }
+                                    </div>
+                                    @if (line.SupplierMultiplicity > 1 && line.Quantity % line.SupplierMultiplicity != 0)
+                                    {
+                                        <div class="small text-warning">Кратность поставщика: @line.SupplierMultiplicity</div>
+                                    }
+                                    @if (line.SupplierMinQuantity > 0 && line.Quantity < line.SupplierMinQuantity)
+                                    {
+                                        <div class="small text-warning">Минимум у поставщика: @line.SupplierMinQuantity</div>
+                                    }
+                                </td>
+                                <td data-label="Кол-во" class="text-end" style="min-width: 90px;">
+                                    @if (CanEditLines)
+                                    {
+                                        <input class="form-control form-control-sm text-end" type="number" min="1"
+                                               value="@line.Quantity"
+                                               @onchange="e => SetQuantity(index, e.Value)" />
+                                    }
+                                    else
+                                    {
+                                        @line.Quantity
+                                    }
+                                </td>
+                                @if (!IsDraft)
+                                {
+                                    <td data-label="Получено" class="text-end @(line.ReceivedQuantity < line.Quantity && order.Status == PurchaseOrderStatuses.Received ? "text-warning" : string.Empty)">@line.ReceivedQuantity</td>
+                                }
+                                <td data-label="Цена" class="text-end" style="min-width: 110px;">
+                                    @if (CanEditLines)
+                                    {
+                                        <input class="form-control form-control-sm text-end" type="number" min="0" step="0.01"
+                                               value="@line.Price.ToString(CultureInfo.InvariantCulture)"
+                                               @onchange="e => SetPrice(index, e.Value)" />
+                                    }
+                                    else
+                                    {
+                                        @line.Price.ToString("#,##0.00", Ru)
+                                    }
+                                </td>
+                                <td data-label="Сумма" class="text-end text-nowrap">@((line.Quantity * line.Price).ToString("#,##0.00", Ru))</td>
+                                <td data-label="Комментарий">
+                                    @if (CanEditLines)
+                                    {
+                                        <input class="form-control form-control-sm" value="@line.Comment" @onchange="e => SetComment(index, e.Value)" />
+                                    }
+                                    else
+                                    {
+                                        @line.Comment
+                                    }
+                                </td>
+                                @if (CanEditLines)
+                                {
+                                    <td class="text-end">
+                                        <button type="button" class="btn btn-sm btn-outline-danger" title="Удалить строку" @onclick="() => RemoveLine(index)">×</button>
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            @if (CanEditLines)
+            {
+                <div class="d-flex flex-wrap gap-2 align-items-end p-3 border-top">
+                    <div style="min-width: 260px; flex: 1 1 260px;">
+                        <ProductSelect Products="products" @bind-Value="newProductId" />
+                    </div>
+                    <div style="width: 110px;">
+                        <label class="form-label small mb-1">Количество</label>
+                        <input class="form-control" type="number" min="1" @bind="newQuantity" />
+                    </div>
+                    <Button Color="ButtonColor.Secondary" Outline="true" Disabled="@string.IsNullOrWhiteSpace(newProductId)" @onclick="AddLine">Добавить строку</Button>
+                    <div class="form-text w-100 mb-0">Цена новой строки берётся из прайса поставщика при сохранении (можно указать вручную).</div>
+                </div>
+            }
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">История</div>
+        <div class="card-body p-0">
+            <ul class="list-group list-group-flush">
+                @foreach (var item in order.History.OrderByDescending(x => x.Date))
+                {
+                    <li class="list-group-item">
+                        <div class="d-flex flex-wrap gap-2 align-items-center">
+                            <span class="small text-muted">@item.Date.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</span>
+                            <span class="badge @PurchaseOrders.StatusBadge(item.Status)">@PurchaseOrderStatuses.Title(item.Status)</span>
+                            <span class="small">@item.User</span>
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(item.Comment))
+                        {
+                            <div class="small text-break">@item.Comment</div>
+                        }
+                    </li>
+                }
+            </ul>
+        </div>
+    </div>
+}
+
+<Modal @ref="sendModal" Title="Отправка заказа поставщику" Size="ModalSize.Large" IsScrollable="true">
+    <BodyTemplate>
+        <div class="btn-group mb-3 flex-wrap" role="group">
+            <input type="radio" class="btn-check" name="sendChannel" id="chEmail" checked="@(sendRequest.Channel == PurchaseOrderChannels.Email)" @onchange="@(() => sendRequest.Channel = PurchaseOrderChannels.Email)" />
+            <label class="btn btn-outline-primary" for="chEmail">Электронная почта</label>
+            <input type="radio" class="btn-check" name="sendChannel" id="chEdi" checked="@(sendRequest.Channel == PurchaseOrderChannels.Edi)" @onchange="@(() => sendRequest.Channel = PurchaseOrderChannels.Edi)" />
+            <label class="btn btn-outline-primary" for="chEdi">ЭДО (XML)</label>
+        </div>
+
+        @if (sendRequest.Channel == PurchaseOrderChannels.Email)
+        {
+            @if (!draft.SmtpConfigured)
+            {
+                <div class="alert alert-warning small">
+                    Почта не настроена. Администратор задаёт SMTP-сервер в админ-панели: «Настройки» → «Почта».
+                    Пока можно скачать PDF/Excel и отправить их вручную, затем нажать «Отметить отправленным».
+                </div>
+            }
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <label class="form-label">Кому</label>
+                    <input class="form-control" @bind="sendRequest.To" placeholder="order@supplier.ru" />
+                    <div class="form-text">Несколько адресов — через запятую.</div>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label">Копия</label>
+                    <input class="form-control" @bind="sendRequest.Cc" />
+                </div>
+                <div class="col-12">
+                    <label class="form-label">Тема</label>
+                    <input class="form-control" @bind="sendRequest.Subject" />
+                </div>
+                <div class="col-12">
+                    <label class="form-label">Текст письма</label>
+                    <textarea class="form-control" rows="8" @bind="sendRequest.Body"></textarea>
+                </div>
+                <div class="col-12 d-flex flex-wrap gap-3">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="attPdf" @bind="sendRequest.AttachPdf" />
+                        <label class="form-check-label" for="attPdf">PDF</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="attXlsx" @bind="sendRequest.AttachExcel" />
+                        <label class="form-check-label" for="attXlsx">Excel</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="attXml" @bind="sendRequest.AttachXml" />
+                        <label class="form-check-label" for="attXml">XML ORDERS</label>
+                    </div>
+                </div>
+            </div>
+        }
+        else
+        {
+            @if (!draft.EdiConfigured)
+            {
+                <div class="alert alert-warning small">
+                    ЭДО не настроено: укажите GLN покупателя и папку обмена в «Настройки» → «Заказы поставщикам».
+                    Нужен также GLN поставщика в его карточке.
+                </div>
+            }
+            <div class="small">
+                Будет сформирован XML-документ ORDERS (формат eDIMessage) и записан в папку исходящих документов,
+                откуда его забирает клиент оператора ЭДО (Контур.EDI, СБИС, Такском и т. п.).
+            </div>
+            <div class="small text-muted mt-2">
+                GLN поставщика: @(string.IsNullOrWhiteSpace(details?.SupplierGln) ? "не указан" : details!.SupplierGln) ·
+                GLN точки доставки: @(string.IsNullOrWhiteSpace(details?.BranchGln) ? "по GLN покупателя" : details!.BranchGln)
+            </div>
+        }
+
+        <div class="form-text mt-3">
+            После отправки заказ получит статус «@(settingsInTransit ? "В пути" : "Отправлен")» и будет учитываться в расчёте как товар в пути.
+        </div>
+
+        @if (modalError is not null)
+        {
+            <div class="alert alert-danger mt-3 mb-0">@modalError</div>
+        }
+    </BodyTemplate>
+    <FooterTemplate>
+        <Button Color="ButtonColor.Secondary" @onclick="() => sendModal.HideAsync()">Отмена</Button>
+        <Button Color="ButtonColor.Primary" Disabled="@(busy || !CanSend)" @onclick="SendAsync">Отправить</Button>
+    </FooterTemplate>
+</Modal>
+
+<Modal @ref="receiveModal" Title="Приёмка заказа" Size="ModalSize.Large" IsScrollable="true">
+    <BodyTemplate>
+        <div class="row g-3 mb-3">
+            <div class="col-md-4">
+                <label class="form-label">Дата поступления</label>
+                <input class="form-control" type="date" @bind="receiveDate" />
+            </div>
+            <div class="col-md-8">
+                <label class="form-label">Комментарий</label>
+                <input class="form-control" @bind="receiveComment" />
+            </div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle">
+                <thead>
+                    <tr>
+                        <th>Товар</th>
+                        <th class="text-end">Заказано</th>
+                        <th class="text-end" style="width: 130px;">Получено</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var line in receiveLines)
+                    {
+                        <tr>
+                            <td>@line.Name</td>
+                            <td class="text-end">@line.Ordered</td>
+                            <td><input class="form-control form-control-sm text-end" type="number" min="0" @bind="line.Received" /></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <div class="d-flex flex-wrap gap-3">
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="ReceiveAllOrdered">Всё по заказу</button>
+            <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="addToStock" @bind="addToStock" />
+                <label class="form-check-label" for="addToStock">Добавить полученное в остатки филиала</label>
+            </div>
+        </div>
+        <div class="form-text">
+            Если остатки загружаются из учётной системы импортом, флажок не нужен: остаток обновится при следующей загрузке.
+        </div>
+        @if (modalError is not null)
+        {
+            <div class="alert alert-danger mt-3 mb-0">@modalError</div>
+        }
+    </BodyTemplate>
+    <FooterTemplate>
+        <Button Color="ButtonColor.Secondary" @onclick="() => receiveModal.HideAsync()">Отмена</Button>
+        <Button Color="ButtonColor.Success" Disabled="busy" @onclick="ReceiveAsync">Принять</Button>
+    </FooterTemplate>
+</Modal>
+
+<ConfirmDialog @ref="confirm" />
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    [Parameter]
+    public string Id { get; set; } = string.Empty;
+
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
+
+    private PurchaseOrderDetails? details;
+    private List<PurchaseOrderLineView> editLines = [];
+    private List<Product> products = [];
+    private DateTime? expectedDate;
+    private string comment = string.Empty;
+    private bool dirty;
+    private bool canEdit;
+
+    private string newProductId = string.Empty;
+    private int newQuantity = 1;
+
+    private Modal sendModal = default!;
+    private Modal receiveModal = default!;
+    private ConfirmDialog confirm = default!;
+    private OrderEmailDraft draft = new();
+    private SendOrderRequest sendRequest = new();
+    private bool settingsInTransit;
+
+    private List<ReceiveRow> receiveLines = [];
+    private DateTime? receiveDate = DateTime.Today;
+    private string receiveComment = string.Empty;
+    private bool addToStock;
+
+    private string? message;
+    private string? errorMessage;
+    private string? modalError;
+    private bool busy;
+    private bool loaded;
+
+    private sealed class ReceiveRow
+    {
+        public string LineId { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public int Ordered { get; set; }
+        public int Received { get; set; }
+    }
+
+    private bool IsDraft => details?.Order.Status == PurchaseOrderStatuses.Draft;
+
+    private bool CanEditLines => canEdit && IsDraft;
+
+    private bool CanEditHeader => canEdit && details?.Order.Status is PurchaseOrderStatuses.Draft or PurchaseOrderStatuses.Sent or PurchaseOrderStatuses.InTransit;
+
+    private bool Overdue => details is { Order: var o } && o.IsOpen && o.ExpectedDate is { } date && date.Date < DateTime.Today;
+
+    private decimal EditTotal => editLines.Sum(x => x.Quantity * x.Price);
+
+    private bool CanSend => sendRequest.Channel == PurchaseOrderChannels.Email
+        ? draft.SmtpConfigured && !string.IsNullOrWhiteSpace(sendRequest.To)
+        : draft.EdiConfigured;
+
+    private static string Money(decimal value) => value.ToString("#,##0.00", Ru) + " ₽";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthenticationStateTask is not null)
+        {
+            var user = (await AuthenticationStateTask).User;
+            canEdit = user.IsInRole("Administrator") || user.IsInRole("Manager");
+        }
+
+        try
+        {
+            products = await Api.GetAll<Product>("api/products");
+            var settings = await Api.GetSettingsAsync();
+            settingsInTransit = settings.Orders.MarkInTransitOnSend;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            details = await Api.GetOrderAsync(Id);
+
+            if (details is not null)
+            {
+                editLines = details.Lines.Select(Clone).ToList();
+                expectedDate = details.Order.ExpectedDate;
+                comment = details.Order.Comment;
+                dirty = false;
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+
+        loaded = true;
+    }
+
+    private static PurchaseOrderLineView Clone(PurchaseOrderLineView x) => new()
+    {
+        Id = x.Id,
+        LineNumber = x.LineNumber,
+        ProductId = x.ProductId,
+        ProductName = x.ProductName,
+        UnitName = x.UnitName,
+        PurchaseUnitName = x.PurchaseUnitName,
+        PurchaseUnitRatio = x.PurchaseUnitRatio,
+        SupplierProductCode = x.SupplierProductCode,
+        Quantity = x.Quantity,
+        ReceivedQuantity = x.ReceivedQuantity,
+        Price = x.Price,
+        Amount = x.Amount,
+        RecommendationId = x.RecommendationId,
+        Comment = x.Comment,
+        SupplierMinQuantity = x.SupplierMinQuantity,
+        SupplierMultiplicity = x.SupplierMultiplicity
+    };
+
+    private void SetQuantity(int index, object? value)
+    {
+        if (int.TryParse(value?.ToString(), out var quantity) && quantity > 0)
+        {
+            editLines[index].Quantity = quantity;
+            dirty = true;
+        }
+    }
+
+    private void SetPrice(int index, object? value)
+    {
+        var text = value?.ToString()?.Replace(',', '.');
+
+        if (decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var price) && price >= 0)
+        {
+            editLines[index].Price = price;
+            dirty = true;
+        }
+    }
+
+    private void SetComment(int index, object? value)
+    {
+        editLines[index].Comment = value?.ToString() ?? string.Empty;
+        dirty = true;
+    }
+
+    private void RemoveLine(int index)
+    {
+        editLines.RemoveAt(index);
+        dirty = true;
+    }
+
+    private void AddLine()
+    {
+        var product = products.FirstOrDefault(x => x.Id == newProductId);
+
+        if (product is null)
+        {
+            return;
+        }
+
+        var existing = editLines.FirstOrDefault(x => x.ProductId == product.Id);
+
+        if (existing is not null)
+        {
+            existing.Quantity += Math.Max(1, newQuantity);
+        }
+        else
+        {
+            editLines.Add(new PurchaseOrderLineView
+            {
+                ProductId = product.Id,
+                ProductName = product.Name,
+                Quantity = Math.Max(1, newQuantity)
+            });
+        }
+
+        newProductId = string.Empty;
+        newQuantity = 1;
+        dirty = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (!await SaveCoreAsync())
+        {
+            return;
+        }
+
+        message = "Заказ сохранён.";
+    }
+
+    /// <summary>Сохраняет черновик перед отправкой или сменой статуса.</summary>
+    private async Task<bool> SaveCoreAsync()
+    {
+        if (details is null)
+        {
+            return false;
+        }
+
+        var headerChanged = expectedDate != details.Order.ExpectedDate || comment != details.Order.Comment;
+
+        if (!dirty && !headerChanged)
+        {
+            return true;
+        }
+
+        busy = true;
+        errorMessage = null;
+
+        try
+        {
+            await Api.UpdateOrderAsync(Id, new UpdatePurchaseOrderRequest
+            {
+                ExpectedDate = expectedDate,
+                Comment = comment,
+                Lines = IsDraft && dirty
+                    ? editLines.Select(x => new PurchaseOrderLineInput
+                    {
+                        Id = string.IsNullOrWhiteSpace(x.Id) ? null : x.Id,
+                        ProductId = x.ProductId,
+                        Quantity = x.Quantity,
+                        Price = string.IsNullOrWhiteSpace(x.Id) && x.Price == 0 ? null : x.Price,
+                        Comment = x.Comment
+                    }).ToList()
+                    : null
+            });
+
+            await LoadAsync();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+            return false;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task ChangeStatusAsync(string status)
+    {
+        if (status == PurchaseOrderStatuses.Cancelled &&
+            !await confirm.ShowAsync("Отменить заказ?", "Рекомендации, включённые в заказ, снова станут доступны для новых заказов."))
+        {
+            return;
+        }
+
+        if (!await SaveCoreAsync())
+        {
+            return;
+        }
+
+        busy = true;
+        message = null;
+        errorMessage = null;
+
+        try
+        {
+            await Api.ChangeOrderStatusAsync(Id, new ChangeOrderStatusRequest
+            {
+                Status = status,
+                ExpectedDate = expectedDate,
+                Comment = status == PurchaseOrderStatuses.Sent && IsDraft ? "Отправлен вручную" : string.Empty
+            });
+
+            message = $"Статус изменён: {PurchaseOrderStatuses.Title(status)}.";
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (!await confirm.ShowAsync("Удалить заказ?", "Документ будет удалён без возможности восстановления."))
+        {
+            return;
+        }
+
+        busy = true;
+
+        try
+        {
+            await Api.DeleteOrderAsync(Id);
+            Navigation.NavigateTo("purchase-orders");
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task OpenSendAsync()
+    {
+        if (!await SaveCoreAsync())
+        {
+            return;
+        }
+
+        modalError = null;
+
+        try
+        {
+            draft = await Api.GetOrderEmailDraftAsync(Id);
+            sendRequest = new SendOrderRequest
+            {
+                Channel = draft.Channel == PurchaseOrderChannels.Edi ? PurchaseOrderChannels.Edi : PurchaseOrderChannels.Email,
+                To = draft.To,
+                Cc = draft.Cc,
+                Subject = draft.Subject,
+                Body = draft.Body,
+                AttachPdf = draft.AttachPdf,
+                AttachExcel = draft.AttachExcel
+            };
+            await sendModal.ShowAsync();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+
+    private async Task SendAsync()
+    {
+        busy = true;
+        modalError = null;
+
+        try
+        {
+            var result = await Api.SendOrderAsync(Id, sendRequest);
+            message = result.Message;
+            await sendModal.HideAsync();
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            modalError = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task OpenReceiveAsync()
+    {
+        modalError = null;
+        receiveDate = DateTime.Today;
+        receiveComment = string.Empty;
+        addToStock = false;
+        receiveLines = editLines.Select(x => new ReceiveRow
+        {
+            LineId = x.Id,
+            Name = x.ProductName,
+            Ordered = x.Quantity,
+            Received = x.Quantity
+        }).ToList();
+
+        await receiveModal.ShowAsync();
+    }
+
+    private void ReceiveAllOrdered()
+    {
+        foreach (var line in receiveLines)
+        {
+            line.Received = line.Ordered;
+        }
+    }
+
+    private async Task ReceiveAsync()
+    {
+        busy = true;
+        modalError = null;
+
+        try
+        {
+            await Api.ReceiveOrderAsync(Id, new ReceiveOrderRequest
+            {
+                ReceivedAt = receiveDate,
+                Comment = receiveComment,
+                AddToStock = addToStock,
+                Lines = receiveLines.Select(x => new ReceiveOrderLine { LineId = x.LineId, ReceivedQuantity = Math.Max(0, x.Received) }).ToList()
+            });
+
+            message = addToStock ? "Заказ принят, остатки увеличены." : "Заказ принят.";
+            await receiveModal.HideAsync();
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            modalError = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task OpenPdfAsync()
+    {
+        busy = true;
+
+        try
+        {
+            var file = await Api.GetOrderDocumentAsync(Id, "pdf");
+            using var stream = new MemoryStream(file.Content);
+            using var reference = new DotNetStreamReference(stream);
+            await JS.InvokeVoidAsync("pharmacyFiles.open", file.FileName, file.ContentType, reference);
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task DownloadAsync(string format)
+    {
+        busy = true;
+
+        try
+        {
+            var file = await Api.GetOrderDocumentAsync(Id, format);
+            using var stream = new MemoryStream(file.Content);
+            using var reference = new DotNetStreamReference(stream);
+            await JS.InvokeVoidAsync("pharmacyFiles.download", file.FileName, file.ContentType, reference);
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

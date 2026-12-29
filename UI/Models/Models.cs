@@ -69,6 +69,9 @@ public class Branch
     public string Name { get; set; } = string.Empty;
     public string Address { get; set; } = string.Empty;
     public bool IsActive { get; set; } = true;
+
+    /// <summary>GLN точки доставки (для заказов через ЭДО).</summary>
+    public string Gln { get; set; } = string.Empty;
 }
 
 public class Flow
@@ -118,6 +121,10 @@ public class Recommendation
     public decimal? BestPrice { get; set; }
     public string SupplierSelection { get; set; } = "None";
     public string SupplierReason { get; set; } = string.Empty;
+
+    /// <summary>Заказ поставщику, в который включена рекомендация.</summary>
+    public string? PurchaseOrderId { get; set; }
+    public int? PurchaseOrderNumber { get; set; }
 
     /// <summary>Цена выбранного поставщика выше лучшей.</summary>
     public bool HasOverpay => SupplierPrice is { } price && BestPrice is { } best && price > best;
@@ -179,6 +186,9 @@ public class AnalysisSettings
 
     /// <summary>All — расчёт видят все пользователи; Editors — только администраторы и менеджеры.</summary>
     public string CalculationVisibility { get; set; } = "All";
+
+    /// <summary>Источник товара в пути: Stocks, Orders, Max, Sum.</summary>
+    public string TransitSource { get; set; } = "Max";
 }
 
 public class IntegrationSettings
@@ -187,5 +197,7 @@ public class IntegrationSettings
     public AnomalySettings Anomalies { get; set; } = new();
     public AbcXyzSettings AbcXyz { get; set; } = new();
     public SupplierSelectionSettings Suppliers { get; set; } = new();
+    public SeasonalitySettings Seasonality { get; set; } = new();
+    public PurchaseOrderSettings Orders { get; set; } = new();
     public ImportSettings Import { get; set; } = new();
 }

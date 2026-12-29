@@ -12,6 +12,8 @@
     <li>«Проверить» читает файл и проверяет данные без записи, «Загрузить сейчас» загружает из источника, а файл с компьютера можно выбрать и загрузить прямо со страницы. Образцы файлов есть в заголовке блока импорта.</li>
     <li>В блоках анализа задаются период истории, период закупки, уровень сервиса и кто видит расчёт рекомендаций.</li>
     <li>Разделы «Аномальные продажи» и «ABC/XYZ-анализ» задают пороги по умолчанию для отчётов.</li>
+    <li>«Сезонность» включает годовой профиль спроса: прогноз на январь строится с учётом прошлых январей, а не только последних недель. «Учёт товара в пути» определяет, откуда брать заказанный товар — из остатков учётной системы или из заказов поставщикам.</li>
+    <li>«Заказы поставщикам» — шаблон письма, адреса для ответа и копии, GLN и папка обмена для ЭДО. SMTP-сервер почты задаёт администратор в админ-панели.</li>
     <li>«Подбор поставщиков» определяет алгоритм выбора поставщика для рекомендаций. Закрепления за товаром и ручной выбор имеют приоритет над алгоритмом.</li>
     <li>После изменений нажмите «Сохранить», «Отменить» возвращает сохранённые значения. Изменять настройки могут менеджеры и администраторы.</li>
 </PageHint>
@@ -274,6 +276,141 @@
                     <input class="form-check-input" type="checkbox" id="supAvailable" @bind="settings.Suppliers.RequireAvailability" />
                     <label class="form-check-label" for="supAvailable">Исключать предложения без достаточного наличия</label>
                 </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header fw-semibold">
+        Сезонность
+    </div>
+
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-md-4">
+                <label class="form-label">Режим</label>
+                <select class="form-select" @bind="settings.Seasonality.Mode">
+                    <option value="Yearly">Годовой профиль по истории</option>
+                    <option value="Window">Только по окну анализа</option>
+                    <option value="Off">Не учитывать</option>
+                </select>
+                <div class="form-text">«Годовой профиль» — индексы 12 месяцев по продажам прошлых лет (Kмес). «Окно анализа» — прежний расчёт без годового профиля.</div>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label">История для профиля, лет</label>
+                <input class="form-control" type="number" min="1" max="5" @bind="settings.Seasonality.HistoryYears" disabled="@(settings.Seasonality.Mode != "Yearly")" />
+            </div>
+            <div class="col-md-4">
+                <label class="form-label">Уровень профиля</label>
+                <select class="form-select" @bind="settings.Seasonality.Level" disabled="@(settings.Seasonality.Mode != "Yearly")">
+                    <option value="Auto">Товар, при нехватке данных — группа</option>
+                    <option value="Product">Только товар</option>
+                    <option value="Group">Только группа товаров</option>
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Минимум месяцев истории</label>
+                <input class="form-control" type="number" min="6" max="60" @bind="settings.Seasonality.MinMonths" disabled="@(settings.Seasonality.Mode != "Yearly")" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Сила учёта α</label>
+                <input class="form-control" type="number" min="0" max="1" step="0.05" @bind="settings.Seasonality.Strength" disabled="@(settings.Seasonality.Mode != "Yearly")" />
+                <div class="form-text">K = 1 + α·(Kисх − 1); 0 — без сезонности, 1 — полностью.</div>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Индекс не ниже</label>
+                <input class="form-control" type="number" min="0.1" max="1" step="0.05" @bind="settings.Seasonality.MinIndex" disabled="@(settings.Seasonality.Mode != "Yearly")" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Индекс не выше</label>
+                <input class="form-control" type="number" min="1" max="10" step="0.1" @bind="settings.Seasonality.MaxIndex" disabled="@(settings.Seasonality.Mode != "Yearly")" />
+            </div>
+            <div class="col-12">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="seasonWeekday" @bind="settings.Seasonality.UseWeekday" disabled="@(settings.Seasonality.Mode == "Off")" />
+                    <label class="form-check-label" for="seasonWeekday">Учитывать день недели (Kдн) для коротких периодов закупки</label>
+                </div>
+                <div class="form-text">Индексы по товарам и группам смотрите в отчёте «Отчёты» → «Сезонность».</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header fw-semibold">
+        Учёт товара в пути
+    </div>
+
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label class="form-label">Источник</label>
+                <select class="form-select" @bind="settings.Analysis.TransitSource">
+                    <option value="Max">Наибольшее из остатков и заказов</option>
+                    <option value="Orders">Только заказы поставщикам</option>
+                    <option value="Stocks">Только поле «В пути» в остатках</option>
+                    <option value="Sum">Сумма остатков «в пути» и заказов</option>
+                </select>
+            </div>
+            <div class="col-md-6 small text-muted">
+                Заказы учитываются в статусах «Отправлен» и «В пути» по неполученному остатку, если ожидаемая дата поставки
+                не позже конца периода закупки. «Наибольшее» исключает двойной счёт, когда учётная система
+                тоже присылает товар в пути. «Сумма» — если в остатках «в пути» только перемещения между аптеками.
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header fw-semibold">
+        Заказы поставщикам
+    </div>
+
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-12">
+                <label class="form-label">Тема письма</label>
+                <input class="form-control" @bind="settings.Orders.EmailSubject" />
+            </div>
+            <div class="col-12">
+                <label class="form-label">Текст письма</label>
+                <textarea class="form-control" rows="7" @bind="settings.Orders.EmailBody"></textarea>
+                <div class="form-text">
+                    Подстановки: {number} — номер, {date} — дата, {organization}, {supplier}, {branch}, {amount} — сумма, {expected} — ожидаемая дата.
+                </div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label">Адрес для ответа (Reply-To)</label>
+                <input class="form-control" type="email" @bind="settings.Orders.ReplyTo" placeholder="zakupki@apteka.ru" />
+            </div>
+            <div class="col-md-6">
+                <label class="form-label">Скрытая копия (закупщикам)</label>
+                <input class="form-control" @bind="settings.Orders.CopyTo" placeholder="через запятую" />
+            </div>
+            <div class="col-md-6 d-flex flex-wrap gap-3 align-items-center">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="ordPdf" @bind="settings.Orders.AttachPdf" />
+                    <label class="form-check-label" for="ordPdf">Прикладывать PDF</label>
+                </div>
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="ordXlsx" @bind="settings.Orders.AttachExcel" />
+                    <label class="form-check-label" for="ordXlsx">Прикладывать Excel</label>
+                </div>
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="ordTransit" @bind="settings.Orders.MarkInTransitOnSend" />
+                    <label class="form-check-label" for="ordTransit">После отправки сразу «В пути»</label>
+                </div>
+            </div>
+            <div class="col-md-6"></div>
+            <div class="col-md-4">
+                <label class="form-label">GLN покупателя (ЭДО)</label>
+                <input class="form-control" inputmode="numeric" maxlength="13" @bind="settings.Orders.BuyerGln" />
+            </div>
+            <div class="col-md-8">
+                <label class="form-label">Папка исходящих документов ЭДО</label>
+                <input class="form-control" @bind="settings.Orders.EdiOutboxFolder" placeholder="C:\EDI\Outbox" />
+                <div class="form-text">Папка на сервере DataAPI, которую отслеживает клиент оператора ЭДО. Туда пишется XML ORDERS.</div>
             </div>
         </div>
     </div>

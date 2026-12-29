@@ -65,6 +65,12 @@ public sealed class AdminApi
     public Task SaveLoggingSettingsAsync(LoggingSettings settings) =>
         SendAsync(HttpMethod.Put, "api/admin/settings/logging", settings);
 
+    public Task<SmtpSettings> GetSmtpSettingsAsync() => GetAsync<SmtpSettings>("api/admin/settings/smtp");
+
+    public Task SaveSmtpSettingsAsync(SmtpSettings settings) => SendAsync(HttpMethod.Put, "api/admin/settings/smtp", settings);
+
+    public Task TestSmtpAsync(SmtpTestRequest request) => SendAsync(HttpMethod.Post, "api/admin/settings/smtp/test", request);
+
     // ---------- Журнал ----------
 
     /// <param name="offsetMinutes">Смещение часового пояса пользователя относительно UTC (минуты).</param>

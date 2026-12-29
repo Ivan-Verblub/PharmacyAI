@@ -26,6 +26,12 @@ namespace DataAPI.Models
 
         public List<string> Notes { get; set; } = [];
 
+        /// <summary>Годовой профиль сезонности (индексы января–декабря), если применялся.</summary>
+        public List<double>? SeasonalProfile { get; set; }
+
+        /// <summary>Источник профиля: «товар» или «группа …».</summary>
+        public string? SeasonalSource { get; set; }
+
         /// <summary>Итог расчёта (до корректировки ИИ-моделью).</summary>
         public int CalculatedTotal { get; set; }
 

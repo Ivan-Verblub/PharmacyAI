@@ -27,14 +27,17 @@ public class SystemSettingsStore
 {
     public const string AiKey = "ai";
     public const string LoggingKey = "logging";
+    public const string SmtpKey = "smtp";
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly AiSettings _defaultAi;
     private readonly LoggingSettings _defaultLogging;
+    private readonly SmtpSettings _defaultSmtp;
     private readonly ILogger<SystemSettingsStore> _logger;
 
     private volatile AiSettings? _ai;
     private volatile LoggingSettings? _logging;
+    private volatile SmtpSettings? _smtp;
 
     public SystemSettingsStore(
         IServiceScopeFactory scopeFactory,
@@ -45,6 +48,7 @@ public class SystemSettingsStore
         _logger = logger;
         _defaultAi = configuration.GetSection("Integration:Ai").Get<AiSettings>() ?? new AiSettings();
         _defaultLogging = configuration.GetSection("AuditLog").Get<LoggingSettings>() ?? new LoggingSettings();
+        _defaultSmtp = configuration.GetSection("Smtp").Get<SmtpSettings>() ?? new SmtpSettings();
     }
 
     /// <summary>Последнее известное значение настроек журнала (без обращения к базе).</summary>
@@ -55,6 +59,26 @@ public class SystemSettingsStore
 
     public async Task<LoggingSettings> GetLoggingAsync(CancellationToken cancellationToken = default) =>
         _logging ??= await LoadAsync(LoggingKey, _defaultLogging, cancellationToken);
+
+    /// <summary>Настройки почтового сервера (с паролем — только для внутреннего использования).</summary>
+    public async Task<SmtpSettings> GetSmtpAsync(CancellationToken cancellationToken = default) =>
+        SettingsJson.Clone(_smtp ??= await LoadAsync(SmtpKey, _defaultSmtp, cancellationToken));
+
+    /// <summary>Сохраняет настройки почты. Пустой пароль означает «оставить прежний».</summary>
+    public async Task SaveSmtpAsync(SmtpSettings settings, string updatedBy, CancellationToken cancellationToken = default)
+    {
+        var stored = SettingsJson.Clone(settings);
+
+        if (string.IsNullOrEmpty(stored.Password))
+        {
+            stored.Password = (await GetSmtpAsync(cancellationToken)).Password;
+        }
+
+        stored.HasPassword = false;
+
+        await SaveAsync(SmtpKey, stored, updatedBy, cancellationToken);
+        _smtp = stored;
+    }
 
     public async Task SaveAiAsync(AiSettings settings, string updatedBy, CancellationToken cancellationToken = default)
     {

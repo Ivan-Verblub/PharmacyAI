@@ -170,6 +170,8 @@ public class SuppliersController : ControllerBase
             return Conflict($"Поставщик с ID «{supplier.Id}» уже существует.");
         }
 
+        supplier.OrderChannel = PurchaseOrderChannels.IsValid(supplier.OrderChannel) ? supplier.OrderChannel : PurchaseOrderChannels.Email;
+        supplier.Gln = supplier.Gln?.Trim() ?? string.Empty;
         _db.Suppliers.Add(supplier);
         await _db.SaveChangesAsync(cancellationToken);
 
@@ -214,6 +216,8 @@ public class SuppliersController : ControllerBase
         existing.Address = supplier.Address;
         existing.Comment = supplier.Comment;
         existing.IsActive = supplier.IsActive;
+        existing.Gln = supplier.Gln?.Trim() ?? string.Empty;
+        existing.OrderChannel = PurchaseOrderChannels.IsValid(supplier.OrderChannel) ? supplier.OrderChannel : PurchaseOrderChannels.Email;
 
         await _db.SaveChangesAsync(cancellationToken);
 
@@ -232,6 +236,11 @@ public class SuppliersController : ControllerBase
         if (existing is null)
         {
             return NotFound();
+        }
+
+        if (await _db.PurchaseOrders.AnyAsync(x => x.SupplierId == id, cancellationToken))
+        {
+            return Conflict($"По поставщику «{existing.Name}» есть заказы. Сделайте его неактивным.");
         }
 
         if (await _db.Recommendations.AnyAsync(x => x.SupplierId == id, cancellationToken))

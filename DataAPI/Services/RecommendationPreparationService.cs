@@ -91,10 +91,35 @@ public class RecommendationPreparationService
         CancellationToken cancellationToken = default) =>
         BuildPromptAsync(request, settings, new AnomalySettings(), cancellationToken);
 
+    /// <summary>Прежний вариант: сезонность только по периоду анализа, товар в пути — из остатков.</summary>
+    public Task<RecommendationPrompt> BuildPromptAsync(
+        RecommendationAnalysisRequest request,
+        AnalysisSettings settings,
+        AnomalySettings anomalySettings,
+        CancellationToken cancellationToken = default)
+    {
+        var analysis = SettingsJson.Clone(settings);
+        analysis.TransitSource = TransitSources.Stocks;
+
+        return BuildPromptAsync(
+            request,
+            analysis,
+            anomalySettings,
+            new SeasonalitySettings { Mode = SeasonalityModes.Window },
+            cancellationToken);
+    }
+
+    public Task<RecommendationPrompt> BuildPromptAsync(
+        RecommendationAnalysisRequest request,
+        IntegrationSettings settings,
+        CancellationToken cancellationToken = default) =>
+        BuildPromptAsync(request, settings.Analysis, settings.Anomalies, settings.Seasonality, cancellationToken);
+
     public async Task<RecommendationPrompt> BuildPromptAsync(
         RecommendationAnalysisRequest request,
         AnalysisSettings settings,
         AnomalySettings anomalySettings,
+        SeasonalitySettings seasonality,
         CancellationToken cancellationToken = default)
     {
         var today = DateTime.UtcNow.Date;
@@ -228,6 +253,34 @@ public class RecommendationPreparationService
             .GroupBy(x => (x.ProductId, BranchId: NormalizeBranch(x.BranchId)))
             .ToDictionary(x => x.Key, x => x.ToList());
 
+        // Годовые профили сезонности (по всем филиалам организации).
+        var profiles = await new SeasonalityService(_db)
+            .BuildProfilesAsync(products, groups, seasonality, today, cancellationToken);
+
+        // Открытые заказы поставщикам (отправлен, в пути), которые поступят до конца периода закупки.
+        var transitSource = TransitSources.IsValid(settings.TransitSource) ? settings.TransitSource : TransitSources.Max;
+        var orderTransit = new Dictionary<(string ProductId, string BranchId), OrderTransit>();
+
+        if (transitSource != TransitSources.Stocks)
+        {
+            var openOrders = await (
+                    from line in _db.PurchaseOrderLines.AsNoTracking()
+                    join order in _db.PurchaseOrders.AsNoTracking() on line.OrderId equals order.Id
+                    where (order.Status == PurchaseOrderStatuses.Sent || order.Status == PurchaseOrderStatuses.InTransit)
+                          && branchIds.Contains(order.BranchId)
+                          && (order.ExpectedDate == null || order.ExpectedDate < purchaseEnd)
+                          && line.Quantity > line.ReceivedQuantity
+                    select new { line.ProductId, order.BranchId, order.Number, Quantity = line.Quantity - line.ReceivedQuantity })
+                .ToListAsync(cancellationToken);
+
+            foreach (var group in openOrders.GroupBy(x => (x.ProductId, NormalizeBranch(x.BranchId))))
+            {
+                orderTransit[group.Key] = new OrderTransit(
+                    group.Sum(x => x.Quantity),
+                    group.Select(x => x.Number).Distinct().OrderBy(x => x).ToList());
+            }
+        }
+
         var contexts = new List<ProductForecastContext>();
 
         foreach (var branch in branches)
@@ -242,6 +295,10 @@ public class RecommendationPreparationService
                     stocksByKey.GetValueOrDefault((product.Id, branch.Id)) ?? [],
                     marksByKey.GetValueOrDefault((product.Id, branch.Id)),
                     anomalySettings,
+                    seasonality,
+                    profiles.GetValueOrDefault(product.Id) ?? SeasonalProfile.Flat,
+                    transitSource,
+                    orderTransit.GetValueOrDefault((product.Id, branch.Id)),
                     product.GroupId is not null ? groupPaths.GetValueOrDefault(product.GroupId, string.Empty) : string.Empty,
                     product.CategoryId is not null ? categories.GetValueOrDefault(product.CategoryId, string.Empty) : string.Empty,
                     today,
@@ -284,6 +341,10 @@ public class RecommendationPreparationService
         IReadOnlyList<Stock> productStocks,
         IReadOnlyDictionary<DateTime, string>? anomalyDecisions,
         AnomalySettings anomalySettings,
+        SeasonalitySettings seasonality,
+        SeasonalProfile profile,
+        string transitSource,
+        OrderTransit? orderTransit,
         string groupPath,
         string categoryName,
         DateTime today,
@@ -333,7 +394,27 @@ public class RecommendationPreparationService
 
         var maxDailyDemand = dailyDemand.Count == 0 ? 0 : dailyDemand.Values.Max();
         var demandStdDev = CalculateStdDev(dailyDemand.Values);
-        var trendPerDay = CalculateTrend(dailyDemand);
+
+        // Сезонность месяцев: годовой профиль (многолетняя история), по периоду анализа или нет.
+        var useYearly = seasonality.Mode == SeasonalityModes.Yearly && profile.HasData;
+        var useWindowMonths = seasonality.Mode == SeasonalityModes.Window;
+        var useWeekday = seasonality.Mode != SeasonalityModes.Off && seasonality.UseWeekday;
+
+        // Средний индекс месяцев периода анализа: продажи этого периода уже содержат сезонность,
+        // поэтому базовый спрос очищается от неё: d̄₀ = d̄ / K̄анализ.
+        var analysisSeasonalIndex = useYearly ? profile.Average(effectiveFrom, analysisTo.AddDays(1)) : 1.0;
+
+        if (analysisSeasonalIndex <= 0)
+        {
+            analysisSeasonalIndex = 1;
+        }
+
+        var baseDailyDemand = averageDailyDemand / analysisSeasonalIndex;
+
+        // Тренд по очищенному от сезонности ряду, чтобы сезонный подъём не принимался за тренд.
+        var trendPerDay = useYearly
+            ? CalculateTrend(dailyDemand.ToDictionary(x => x.Key, x => x.Value / profile[x.Key.Month]))
+            : CalculateTrend(dailyDemand);
 
         var averageByWeekday = dailyDemand
             .GroupBy(x => x.Key.DayOfWeek)
@@ -343,6 +424,14 @@ public class RecommendationPreparationService
             .GroupBy(x => x.Key.Month)
             .ToDictionary(x => x.Key, x => x.Average(y => y.Value));
 
+        double WeekdayIndex(DateTime day) =>
+            useWeekday ? CalculateSeasonalIndex(averageByWeekday, day.DayOfWeek) : 1.0;
+
+        double MonthIndex(DateTime day) =>
+            useYearly ? profile[day.Month]
+            : useWindowMonths ? CalculateSeasonalIndex(averageByMonth, day.Month)
+            : 1.0;
+
         var (hasSeasonality, peakThreshold, recentPeakDays, peakUplift) =
             DetectPeaks(dailyDemand, averageDailyDemand);
 
@@ -350,17 +439,15 @@ public class RecommendationPreparationService
         // Пиковый коэффициент применяется только к коротким горизонтам, на длинных
         // периодах пики уже отражены в среднем спросе.
         var applyPeakUplift = hasSeasonality && horizonDays <= 14;
-        var maxTrendShift = averageDailyDemand;
+        var maxTrendShift = baseDailyDemand;
 
         double ForecastForDay(DateTime day)
         {
             var daysAhead = (day - today).Days;
             var trendShift = Math.Clamp(trendPerDay * daysAhead, -maxTrendShift, maxTrendShift);
-            var baseDemand = Math.Max(0, averageDailyDemand + trendShift);
+            var baseDemand = Math.Max(0, baseDailyDemand + trendShift);
 
-            var factor =
-                CalculateSeasonalIndex(averageByWeekday, day.DayOfWeek) *
-                CalculateSeasonalIndex(averageByMonth, day.Month);
+            var factor = WeekdayIndex(day) * MonthIndex(day);
 
             if (applyPeakUplift)
             {
@@ -388,15 +475,22 @@ public class RecommendationPreparationService
         var forecastDemandOnHorizon = (int)Math.Ceiling(demandHorizonRaw);
         var forecastDailyDemand = horizonDays == 0 ? 0 : demandHorizonRaw / horizonDays;
 
-        var weekdaySeasonalIndex = AverageIndex(
-            purchaseFrom, purchaseEnd, d => CalculateSeasonalIndex(averageByWeekday, d.DayOfWeek));
-
-        var monthSeasonalIndex = AverageIndex(
-            purchaseFrom, purchaseEnd, d => CalculateSeasonalIndex(averageByMonth, d.Month));
+        var weekdaySeasonalIndex = AverageIndex(purchaseFrom, purchaseEnd, WeekdayIndex);
+        var monthSeasonalIndex = AverageIndex(purchaseFrom, purchaseEnd, MonthIndex);
 
         var quantity = productStocks.Sum(x => x.Quantity);
         var reserve = productStocks.Sum(x => x.Reserve);
-        var transit = productStocks.Sum(x => x.Transit);
+        var stockTransit = productStocks.Sum(x => x.Transit);
+        var ordersTransit = orderTransit?.Quantity ?? 0;
+
+        var transit = transitSource switch
+        {
+            TransitSources.Orders => ordersTransit,
+            TransitSources.Sum => stockTransit + ordersTransit,
+            TransitSources.Max => Math.Max(stockTransit, ordersTransit),
+            _ => stockTransit
+        };
+
         var availableStock = quantity - reserve + transit;
 
         var seasonalStdDev = hasSeasonality
@@ -486,7 +580,17 @@ public class RecommendationPreparationService
                 new() { Title = "Дней до начала периода закупки", Symbol = "t₀", Value = $"{daysUntilStart}" },
                 new() { Title = "Продажи за период анализа (факт)", Symbol = "ΣDфакт", Value = $"{rawTotalDemand} {u}" },
                 new() { Title = "Дней с продажами", Symbol = "Nпрод", Value = $"{activeDemandDays} дн." },
-                new() { Title = "Остаток / резерв / в пути", Symbol = "Q / R / T", Value = $"{quantity} / {reserve} / {transit} {u}" },
+                new() { Title = "Остаток / резерв / в пути (1С)", Symbol = "Q / R / Tост", Value = $"{quantity} / {reserve} / {stockTransit} {u}" },
+                new()
+                {
+                    Title = "В пути по заказам поставщикам",
+                    Symbol = "Tзак",
+                    Value = transitSource == TransitSources.Stocks
+                        ? "не учитывается (настройка)"
+                        : ordersTransit > 0
+                            ? $"{ordersTransit} {u} (заказы {string.Join(", ", orderTransit!.Numbers.Select(PurchaseOrder.FormatNumber))})"
+                            : $"0 {u}"
+                },
                 new() { Title = "Срок поставки", Symbol = "L", Value = $"{product.DeliveryDays} дн." },
                 new() { Title = "Срок годности", Symbol = "Tг", Value = product.StorageLife > 0 ? $"{product.StorageLife} дн." : "не задан" },
                 new() { Title = "Коэффициент уровня сервиса", Symbol = "Z", Value = F(serviceLevelZ) },
@@ -496,6 +600,7 @@ public class RecommendationPreparationService
         };
 
         var steps = calculation.Steps;
+        var baseSymbolTrend = useYearly ? "d̄₀" : "d̄";
 
         if (anomalies.AppliedDays > 0)
         {
@@ -539,26 +644,43 @@ public class RecommendationPreparationService
             Code = "trend",
             Title = "Тренд спроса",
             Formula = "b = Σ(xᵢ − x̄)(Dᵢ − d̄) / Σ(xᵢ − x̄)²",
-            Substitution = "линейная регрессия по дням периода анализа",
+            Substitution = useYearly
+                ? "линейная регрессия по дням периода анализа, продажи очищены от сезонности: Dᵢ / Kмес(i)"
+                : "линейная регрессия по дням периода анализа",
             Result = $"{F(trendPerDay, 4)} {u}/день за день",
-            Note = $"Смещение прогноза ограничено ±d̄ = ±{F(averageDailyDemand)}."
+            Note = $"Смещение прогноза ограничено ±{baseSymbolTrend} = ±{F(baseDailyDemand)}."
         });
 
-        steps.Add(new CalculationStep
+        steps.Add(BuildSeasonalityStep(
+            seasonality,
+            profile,
+            useYearly,
+            useWindowMonths,
+            useWeekday,
+            analysisSeasonalIndex,
+            averageDailyDemand,
+            baseDailyDemand,
+            weekdaySeasonalIndex,
+            monthSeasonalIndex,
+            purchaseFrom,
+            purchaseEnd,
+            applyPeakUplift,
+            hasSeasonality,
+            peakUplift,
+            recentPeakDays,
+            peakThreshold,
+            u));
+
+        if (useYearly)
         {
-            Code = "seasonality",
-            Title = "Сезонность",
-            Formula = "Kдн = d̄(день недели) / d̄(все дни недели); Kмес = d̄(месяц) / d̄(все месяцы); 0,25 ≤ K ≤ 3",
-            Substitution = $"средние за период закупки: Kдн = {F(weekdaySeasonalIndex)}, Kмес = {F(monthSeasonalIndex)}",
-            Result = applyPeakUplift
-                ? $"пиковый коэффициент Kпик = {F(peakUplift)} (дней пиков: {recentPeakDays}, порог 1,5 × d̄ = {F(peakThreshold)})"
-                : hasSeasonality
-                    ? $"пики спроса есть (дней: {recentPeakDays}), Kпик = {F(peakUplift)} учитывается только в страховом запасе"
-                    : "выраженных пиков спроса нет",
-            Note = "Пиковый коэффициент применяется к прогнозу только при горизонте до 14 дней."
-        });
+            calculation.SeasonalProfile = profile.Index.Select(x => Math.Round(x, 3)).ToList();
+            calculation.SeasonalSource = profile.Source == SeasonalProfileSources.Group
+                ? $"группа «{profile.SourceName}»"
+                : "товар";
+        }
 
-        var forecastFormula = "F = Σₜ max(0; d̄ + огр(b × t)) × Kдн(t) × Kмес(t)" + (applyPeakUplift ? " × Kпик" : string.Empty);
+        var baseSymbol = useYearly ? "d̄₀" : "d̄";
+        var forecastFormula = $"F = Σₜ max(0; {baseSymbol} + огр(b × t)) × Kдн(t) × Kмес(t)" + (applyPeakUplift ? " × Kпик" : string.Empty);
 
         if (daysUntilStart > 0)
         {
@@ -577,7 +699,7 @@ public class RecommendationPreparationService
             Code = "forecast",
             Title = "Прогноз спроса на период закупки",
             Formula = forecastFormula + ", t — дни периода закупки",
-            Substitution = $"сумма по {horizonDays} дн.: d̄ = {F(averageDailyDemand)}, b = {F(trendPerDay, 4)}, Kдн ≈ {F(weekdaySeasonalIndex)}, Kмес ≈ {F(monthSeasonalIndex)}",
+            Substitution = $"сумма по {horizonDays} дн.: {baseSymbol} = {F(baseDailyDemand)}, b = {F(trendPerDay, 4)}, Kдн ≈ {F(weekdaySeasonalIndex)}, Kмес ≈ {F(monthSeasonalIndex)}",
             Result = $"⌈{F(demandHorizonRaw)}⌉ = {forecastDemandOnHorizon} {u}; в среднем f = F / H = {F(forecastDailyDemand)} {u}/день"
         });
 
@@ -585,9 +707,24 @@ public class RecommendationPreparationService
         {
             Code = "available",
             Title = "Доступный запас",
-            Formula = "S = Q − R + T",
-            Substitution = $"{quantity} − {reserve} + {transit}",
-            Result = $"{availableStock} {u}"
+            Formula = transitSource switch
+            {
+                TransitSources.Orders => "S = Q − R + Tзак",
+                TransitSources.Sum => "S = Q − R + Tост + Tзак",
+                TransitSources.Max => "S = Q − R + max(Tост; Tзак)",
+                _ => "S = Q − R + Tост"
+            },
+            Substitution = transitSource switch
+            {
+                TransitSources.Orders => $"{quantity} − {reserve} + {ordersTransit}",
+                TransitSources.Sum => $"{quantity} − {reserve} + {stockTransit} + {ordersTransit}",
+                TransitSources.Max => $"{quantity} − {reserve} + max({stockTransit}; {ordersTransit})",
+                _ => $"{quantity} − {reserve} + {stockTransit}"
+            },
+            Result = $"{availableStock} {u}",
+            Note = transitSource == TransitSources.Stocks
+                ? string.Empty
+                : "Tзак — непринятый остаток заказов в статусах «Отправлен» и «В пути», поступающих до конца периода закупки."
         });
 
         steps.Add(new CalculationStep
@@ -728,6 +865,92 @@ public class RecommendationPreparationService
             calculation);
     }
 
+    private sealed record OrderTransit(int Quantity, List<int> Numbers);
+
+    private static CalculationStep BuildSeasonalityStep(
+        SeasonalitySettings settings,
+        SeasonalProfile profile,
+        bool useYearly,
+        bool useWindowMonths,
+        bool useWeekday,
+        double analysisIndex,
+        double average,
+        double baseAverage,
+        double weekdayIndex,
+        double monthIndex,
+        DateTime purchaseFrom,
+        DateTime purchaseEnd,
+        bool applyPeakUplift,
+        bool hasPeaks,
+        double peakUplift,
+        int peakDays,
+        double peakThreshold,
+        string unit)
+    {
+        var peaks = applyPeakUplift
+            ? $"пиковый коэффициент Kпик = {F(peakUplift)} (дней пиков: {peakDays}, порог 1,5 × d̄ = {F(peakThreshold)})"
+            : hasPeaks
+                ? $"пики спроса есть (дней: {peakDays}), Kпик = {F(peakUplift)} учитывается только в страховом запасе"
+                : "выраженных пиков спроса нет";
+
+        var weekday = useWeekday ? $"Kдн ≈ {F(weekdayIndex)}" : "Kдн = 1 (не учитывается)";
+
+        if (useYearly)
+        {
+            var months = new List<string>();
+
+            for (var m = new DateTime(purchaseFrom.Year, purchaseFrom.Month, 1); m < purchaseEnd; m = m.AddMonths(1))
+            {
+                months.Add($"{Ru.DateTimeFormat.GetAbbreviatedMonthName(m.Month).TrimEnd('.')} {F(profile[m.Month])}");
+            }
+
+            var source = profile.Source == SeasonalProfileSources.Group
+                ? $"профиль группы «{profile.SourceName}»"
+                : "профиль товара";
+
+            return new CalculationStep
+            {
+                Code = "seasonality",
+                Title = "Сезонность (годовой профиль)",
+                Formula = "Kмес(m) = огр(1 + α × (Kсыр(m) − 1)); Kсыр(m) — медиана отношений продаж месяца m к скользящей средней по годам; d̄₀ = d̄ / K̄анализ",
+                Substitution =
+                    $"{source}, {profile.Months} мес. истории ({profile.Method}), α = {F(settings.Strength)}, границы {F(settings.MinIndex)}–{F(settings.MaxIndex)}; " +
+                    $"K̄анализ = {F(analysisIndex)}; d̄₀ = {F(average)} / {F(analysisIndex)} = {F(baseAverage)} {unit}/день; " +
+                    $"Kмес периода закупки: {string.Join(", ", months)} (в среднем {F(monthIndex)}); {weekday}",
+                Result = peaks,
+                Note = "Продажи периода анализа очищаются от сезонности его месяцев и переносятся на месяцы закупки. Пиковый коэффициент применяется к прогнозу только при горизонте до 14 дней."
+            };
+        }
+
+        if (useWindowMonths)
+        {
+            return new CalculationStep
+            {
+                Code = "seasonality",
+                Title = "Сезонность",
+                Formula = "Kдн = d̄(день недели) / d̄(все дни недели); Kмес = d̄(месяц) / d̄(все месяцы периода анализа); 0,25 ≤ K ≤ 3",
+                Substitution = $"средние за период закупки: {weekday}, Kмес = {F(monthIndex)}",
+                Result = peaks,
+                Note = "Индекс месяца считается только по периоду анализа; месяцы вне этого периода получают K = 1."
+            };
+        }
+
+        var reason = settings.Mode == SeasonalityModes.Yearly
+            ? $"годовой профиль не построен: меньше {Math.Max(12, settings.MinMonths)} мес. истории у товара и его группы"
+            : "сезонность месяцев выключена в настройках";
+
+        return new CalculationStep
+        {
+            Code = "seasonality",
+            Title = "Сезонность",
+            Formula = "Kмес = 1",
+            Substitution = $"{reason}; {weekday}",
+            Result = peaks,
+            Note = "Пиковый коэффициент применяется к прогнозу только при горизонте до 14 дней.",
+            Applied = useWeekday || applyPeakUplift
+        };
+    }
+
     private static string F(double value, int digits = 2) =>
         Math.Round(value, digits).ToString("0.####", Ru);
 
@@ -862,6 +1085,27 @@ public class RecommendationPreparationService
             await AssignSuppliersAsync(prompt, recommendations, replaced, supplierSettings, cancellationToken);
         }
 
+        // Связь с черновиками заказов переносится на новые рекомендации того же товара и филиала,
+        // чтобы после пересчёта позиции не попали в заказы повторно (отправленные заказы
+        // учитываются в расчёте как товар в пути).
+        var draftLinks = await (
+                from old in replaced.AsNoTracking()
+                join order in _db.PurchaseOrders.AsNoTracking() on old.PurchaseOrderId equals order.Id
+                where order.Status == PurchaseOrderStatuses.Draft
+                select new { old.ProductId, old.BranchId, order.Id, order.Number })
+            .ToListAsync(cancellationToken);
+
+        foreach (var link in draftLinks)
+        {
+            var target = recommendations.FirstOrDefault(x => x.ProductId == link.ProductId && x.BranchId == link.BranchId);
+
+            if (target is not null)
+            {
+                target.PurchaseOrderId = link.Id;
+                target.PurchaseOrderNumber = link.Number;
+            }
+        }
+
         await replaced.ExecuteDeleteAsync(cancellationToken);
 
         _db.Recommendations.AddRange(recommendations);
@@ -972,8 +1216,11 @@ public class RecommendationPreparationService
         return Math.Sqrt(variance);
     }
 
+    private static double CalculateTrend(IReadOnlyDictionary<DateTime, int> dailyDemand) =>
+        CalculateTrend(dailyDemand.ToDictionary(x => x.Key, x => (double)x.Value));
+
     private static double CalculateTrend(
-        IReadOnlyDictionary<DateTime, int> dailyDemand)
+        IReadOnlyDictionary<DateTime, double> dailyDemand)
     {
         if (dailyDemand.Count < 2)
         {
@@ -982,7 +1229,7 @@ public class RecommendationPreparationService
 
         var points = dailyDemand
             .OrderBy(x => x.Key)
-            .Select((x, i) => (X: (double)i, Y: (double)x.Value))
+            .Select((x, i) => (X: (double)i, Y: x.Value))
             .ToList();
 
         var averageX = points.Average(x => x.X);

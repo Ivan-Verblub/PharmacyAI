@@ -88,6 +88,10 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<AuditLogger>());
 builder.Services.AddHttpClient<RecommendationAnalysisService>();
 builder.Services.AddScoped<SupplierSelectionService>();
 builder.Services.AddScoped<PurchaseReportService>();
+builder.Services.AddScoped<SeasonalityService>();
+builder.Services.AddScoped<PurchaseOrderService>();
+builder.Services.AddScoped<PurchaseOrderDocumentService>();
+builder.Services.AddScoped<PurchaseOrderSendingService>();
 builder.Services.AddScoped<RecommendationPreparationService>();
 builder.Services.AddScoped<SalesReportService>();
 

@@ -1,0 +1,203 @@
+@page "/reports/seasonality"
+@rendermode InteractiveServer
+@using System.Globalization
+@using BlazorBootstrap
+@using UI.Models
+@using UI.Components.Shared
+@inject ApiClient Api
+
+<PageTitle>Сезонность</PageTitle>
+
+<h1>Сезонность спроса</h1>
+
+<PageHint Summary="месячные индексы сезонности (Kмес) по товарам, которые используются в прогнозе потребности.">
+    <li>Индекс 1,00 — средний месяц. 1,40 в январе значит, что в январе продаётся на 40 % больше среднего, 0,65 — на 35 % меньше.</li>
+    <li>Индексы считаются по продажам всех филиалов за выбранное число лет: отношение к скользящей средней 2×12 (при истории от 24 месяцев) или к среднему, затем медиана по каждому месяцу, ограничение и сила учёта α из настроек.</li>
+    <li>Если у товара мало истории или продаж, берётся профиль его группы (колонка «Источник»). «Нет данных» — сезонность для товара не применяется (K = 1).</li>
+    <li>Цвет: красный — месяцы повышенного спроса, синий — пониженного. Наведите курсор на ячейку, чтобы увидеть исходный индекс до сглаживания и продажи месяца.</li>
+    <li>Режим, глубину истории и силу учёта меняют в «Настройки» → «Сезонность».</li>
+</PageHint>
+
+<div class="toolbar">
+    <div class="d-flex flex-wrap gap-2 align-items-end">
+        <div style="min-width: 240px;">
+            <GroupSelect Groups="groups" @bind-Value="groupId" @bind-Value:after="LoadAsync" />
+        </div>
+        <div>
+            <label class="form-label">Поиск</label>
+            <input class="form-control" placeholder="Название или код" @bind="search" @bind:after="LoadAsync" />
+        </div>
+        <div>
+            <label class="form-label">История, лет</label>
+            <select class="form-select" @bind="historyYears" @bind:after="LoadAsync">
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+                <option value="5">5</option>
+            </select>
+        </div>
+        <div class="form-check mb-2">
+            <input class="form-check-input" type="checkbox" id="onlySeasonal" @bind="onlySeasonal" />
+            <label class="form-check-label" for="onlySeasonal">Только с заметной сезонностью (размах ≥ 0,3)</label>
+        </div>
+    </div>
+</div>
+
+@if (errorMessage is not null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+@if (report is not null)
+{
+    <div class="small text-muted mb-2">
+        История: @report.HistoryFrom.ToString("dd.MM.yyyy") — @report.HistoryTo.ToString("dd.MM.yyyy") ·
+        режим: @ModeTitle(report.Settings.Mode) · α = @report.Settings.Strength.ToString("0.##", Ru) ·
+        границы @report.Settings.MinIndex.ToString("0.##", Ru)…@report.Settings.MaxIndex.ToString("0.##", Ru)
+    </div>
+
+    @if (report.Settings.Mode != SeasonalityModes.Yearly)
+    {
+        <div class="alert alert-warning small">
+            Годовой профиль выключен в настройках: индексы показаны для справки, в расчёте рекомендаций не применяются.
+        </div>
+    }
+
+    <div class="table-responsive season-table">
+        <table class="table table-sm align-middle mb-0">
+            <thead>
+                <tr>
+                    <th class="season-product">Товар</th>
+                    <th>Источник</th>
+                    @for (var m = 1; m <= 12; m++)
+                    {
+                        <th class="text-center">@MonthShort(m)</th>
+                    }
+                    <th class="text-end">Размах</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var row in Rows)
+                {
+                    <tr>
+                        <td class="season-product">
+                            <div>@row.ProductName</div>
+                            <div class="small text-muted">@row.ProductId@(string.IsNullOrWhiteSpace(row.GroupPath) ? string.Empty : " · " + row.GroupPath)</div>
+                        </td>
+                        <td class="small">
+                            @SourceTitle(row)
+                            @if (row.Months > 0)
+                            {
+                                <div class="text-muted">@row.Months мес. · @row.Method</div>
+                            }
+                        </td>
+                        @for (var m = 0; m < 12; m++)
+                        {
+                            var value = row.Index.Length == 12 ? row.Index[m] : 1;
+                            <td class="text-center season-cell @(m + 1 == row.PeakMonth ? "fw-bold" : string.Empty)"
+                                style="@CellStyle(value, row.Source)"
+                                title="@CellTitle(row, m)">
+                                @(row.Source == SeasonalProfileSources.None ? "—" : value.ToString("0.00", Ru))
+                            </td>
+                        }
+                        <td class="text-end">@(row.Source == SeasonalProfileSources.None ? "—" : row.Amplitude.ToString("0.00", Ru))</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    @if (!Rows.Any())
+    {
+        <div class="text-muted mt-3">Нет товаров по отбору.</div>
+    }
+}
+else if (errorMessage is null)
+{
+    <div class="text-muted">Загрузка…</div>
+}
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    private List<ProductGroupNode> groups = [];
+    private SeasonalityReport? report;
+    private string groupId = string.Empty;
+    private string search = string.Empty;
+    private int historyYears = 2;
+    private bool onlySeasonal;
+    private string? errorMessage;
+
+    private IEnumerable<SeasonalityReportRow> Rows => report is null
+        ? []
+        : report.Rows.Where(x => !onlySeasonal || (x.Source != SeasonalProfileSources.None && x.Amplitude >= 0.3));
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            groups = await Api.GetProductGroupTreeAsync();
+            var settings = await Api.GetSettingsAsync();
+            historyYears = Math.Clamp(settings.Seasonality.HistoryYears, 1, 5);
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            report = await Api.GetSeasonalityReportAsync(groupId, search, historyYears);
+            errorMessage = null;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+
+    private static readonly string[] Months =
+        ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
+
+    private static string MonthShort(int month) => Months[month - 1];
+
+    private static string ModeTitle(string mode) => mode switch
+    {
+        SeasonalityModes.Yearly => "годовой профиль",
+        SeasonalityModes.Window => "по окну анализа",
+        SeasonalityModes.Off => "выключена",
+        _ => mode
+    };
+
+    private static string SourceTitle(SeasonalityReportRow row) => row.Source switch
+    {
+        SeasonalProfileSources.Product => "Товар",
+        SeasonalProfileSources.Group => $"Группа «{row.SourceName}»",
+        _ => "Нет данных"
+    };
+
+    private static string CellStyle(double value, string source)
+    {
+        if (source == SeasonalProfileSources.None)
+        {
+            return string.Empty;
+        }
+
+        var alpha = Math.Min(Math.Abs(value - 1) * 0.9, 0.65);
+        var rgb = value >= 1 ? "220, 53, 69" : "13, 110, 253";
+        return $"background-color: rgba({rgb}, {alpha.ToString("0.00", CultureInfo.InvariantCulture)});";
+    }
+
+    private static string CellTitle(SeasonalityReportRow row, int month)
+    {
+        var raw = row.RawIndex.Length == 12 ? row.RawIndex[month].ToString("0.00", Ru) : "—";
+        var sales = row.MonthlySales.Length == 12 ? row.MonthlySales[month].ToString("N0", Ru) : "—";
+        return $"Исходный индекс: {raw}; продажи товара за месяц (все годы): {sales}";
+    }
+}

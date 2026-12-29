@@ -36,7 +36,8 @@ public sealed class ImportMapper
         Code = Text("Code"),
         Name = Text("Name"),
         Address = Text("Address"),
-        IsActive = Bool("IsActive", true)
+        IsActive = Bool("IsActive", true),
+        Gln = Text("Gln")
     });
 
     public List<ProductGroup> ProductGroups(ImportSection section) => Map(section, () => new ProductGroup
@@ -85,7 +86,9 @@ public sealed class ImportMapper
         Email = Text("Email"),
         Address = Text("Address"),
         Comment = Text("Comment"),
-        IsActive = Bool("IsActive", true)
+        IsActive = Bool("IsActive", true),
+        Gln = Text("Gln"),
+        OrderChannel = PurchaseOrderChannels.IsValid(Text("OrderChannel")) ? Text("OrderChannel") : PurchaseOrderChannels.Email
     });
 
     /// <summary>Id цены всегда «поставщик|товар»: одна цена поставщика на товар.</summary>

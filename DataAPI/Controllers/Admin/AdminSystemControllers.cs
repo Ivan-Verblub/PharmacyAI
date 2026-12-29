@@ -101,11 +101,119 @@ public class AdminSettingsController : ControllerBase
 {
     private readonly SystemSettingsStore _store;
     private readonly ITenantContext _tenant;
+    private readonly PurchaseOrderSendingService _sending;
 
-    public AdminSettingsController(SystemSettingsStore store, ITenantContext tenant)
+    public AdminSettingsController(SystemSettingsStore store, ITenantContext tenant, PurchaseOrderSendingService sending)
     {
         _store = store;
         _tenant = tenant;
+        _sending = sending;
+    }
+
+    /// <summary>Настройки почтового сервера. Пароль не возвращается — только признак HasPassword.</summary>
+    [HttpGet("smtp")]
+    public async Task<ActionResult<SmtpSettings>> GetSmtp(CancellationToken cancellationToken)
+    {
+        var settings = await _store.GetSmtpAsync(cancellationToken);
+        settings.HasPassword = !string.IsNullOrEmpty(settings.Password);
+        settings.Password = string.Empty;
+        return Ok(settings);
+    }
+
+    [HttpPut("smtp")]
+    public async Task<IActionResult> UpdateSmtp(SmtpSettings settings, CancellationToken cancellationToken)
+    {
+        var error = ValidateSmtp(settings);
+
+        if (error is not null)
+        {
+            return BadRequest(error);
+        }
+
+        await _store.SaveSmtpAsync(settings, _tenant.Login, cancellationToken);
+
+        HttpContext.Audit().Message = settings.Enabled
+            ? $"Изменены настройки почты: {settings.Host}:{settings.Port}, отправитель {settings.FromAddress}"
+            : "Отправка почты выключена";
+
+        return NoContent();
+    }
+
+    /// <summary>Тестовое письмо с переданными (ещё не сохранёнными) настройками.</summary>
+    [HttpPost("smtp/test")]
+    public async Task<IActionResult> TestSmtp([FromBody] SmtpTestRequest request, CancellationToken cancellationToken)
+    {
+        var settings = request.Settings;
+        var error = ValidateSmtp(settings);
+
+        if (error is null && PurchaseOrderSendingService.ParseAddresses(request.To).Count == 0)
+        {
+            error = "Укажите адрес для тестового письма.";
+        }
+
+        if (error is not null)
+        {
+            return BadRequest(error);
+        }
+
+        if (string.IsNullOrEmpty(settings.Password))
+        {
+            settings.Password = (await _store.GetSmtpAsync(cancellationToken)).Password;
+        }
+
+        try
+        {
+            await _sending.SendTestAsync(settings, request.To.Trim(), cancellationToken);
+        }
+        catch (PurchaseOrderException ex)
+        {
+            HttpContext.Audit().Level = AuditLevel.Warning;
+            HttpContext.Audit().Message = "Ошибка тестового письма";
+            HttpContext.Audit().Details = ex.Message;
+            return BadRequest(ex.Message);
+        }
+
+        HttpContext.Audit().Message = $"Отправлено тестовое письмо на {request.To.Trim()}";
+        return NoContent();
+    }
+
+    private static string? ValidateSmtp(SmtpSettings settings)
+    {
+        settings.Host = settings.Host?.Trim() ?? string.Empty;
+        settings.FromAddress = settings.FromAddress?.Trim() ?? string.Empty;
+        settings.UserName = settings.UserName?.Trim() ?? string.Empty;
+
+        if (settings.Security is not ("Auto" or "StartTls" or "SslOnConnect" or "None"))
+        {
+            return "Неизвестный режим защиты соединения.";
+        }
+
+        if (!settings.Enabled)
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(settings.Host))
+        {
+            return "Укажите адрес SMTP-сервера.";
+        }
+
+        if (settings.Port is < 1 or > 65535)
+        {
+            return "Порт должен быть от 1 до 65535.";
+        }
+
+        if (PurchaseOrderSendingService.ParseAddresses(settings.FromAddress).Count != 1)
+        {
+            return "Укажите адрес отправителя.";
+        }
+
+        if (settings.TimeoutSeconds is < 5 or > 300)
+        {
+            return "Таймаут — от 5 до 300 секунд.";
+        }
+
+        return null;
     }
 
     [HttpGet("ai")]
@@ -171,6 +279,12 @@ public class AdminSettingsController : ControllerBase
 
         return NoContent();
     }
+}
+
+public class SmtpTestRequest
+{
+    public SmtpSettings Settings { get; set; } = new();
+    public string To { get; set; } = string.Empty;
 }
 
 /// <summary>Журнал действий пользователей.</summary>
