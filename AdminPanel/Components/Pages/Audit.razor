@@ -39,31 +39,31 @@
                         <option value="@o.Id">@o.Name</option>
                     }
                 </select>
-                <div class="form-text small">&nbsp;</div>
+                <div class="form-text small d-none d-lg-block">&nbsp;</div>
             </div>
 
             <div class="col-sm-6 col-lg-2">
                 <label class="form-label small">Пользователь</label>
                 <input class="form-control" @bind="filter.Login" placeholder="Логин" />
-                <div class="form-text small">&nbsp;</div>
+                <div class="form-text small d-none d-lg-block">&nbsp;</div>
             </div>
 
             <div class="col-sm-6 col-lg-2">
                 <label class="form-label small">Текст</label>
                 <input class="form-control" @bind="filter.Search" placeholder="Сообщение, объект, адрес" />
-                <div class="form-text small">&nbsp;</div>
+                <div class="form-text small d-none d-lg-block">&nbsp;</div>
             </div>
 
             <div class="col-sm-6 col-lg-2">
                 <label class="form-label small">С</label>
                 <input class="form-control" type="date" @bind="filter.From" />
-                <div class="form-text small">&nbsp;</div>
+                <div class="form-text small d-none d-lg-block">&nbsp;</div>
             </div>
 
             <div class="col-sm-6 col-lg-2">
                 <label class="form-label small">По</label>
                 <input class="form-control" type="date" @bind="filter.To" />
-                <div class="form-text small">&nbsp;</div>
+                <div class="form-text small d-none d-lg-block">&nbsp;</div>
             </div>
         </div>
 
