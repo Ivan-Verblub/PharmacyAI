@@ -1,0 +1,165 @@
+{
+  "format": "PharmacyAI.Exchange",
+  "version": 1,
+  "source": "Прайс ООО «Фармкомпания Пульс»",
+  "sections": {
+    "supplierPrices": {
+      "mode": "Full",
+      "items": [
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-paracetamol",
+          "supplierProductCode": "PLS-79229",
+          "price": 32.66,
+          "multiplicity": 10,
+          "validFrom": "2026-12-29",
+          "validTo": "2027-02-11"
+        },
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-ibuprofen",
+          "supplierProductCode": "PLS-89194",
+          "price": 63.82,
+          "multiplicity": 10,
+          "validFrom": "2026-12-29",
+          "validTo": "2027-02-11"
+        },
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-nurofen-kids",
+          "supplierProductCode": "PLS-49947",
+          "price": 205.77,
+          "multiplicity": 1,
+          "validFrom": "2026-12-29",
+          "validTo": "2027-02-11"
+        },
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-theraflu",
+          "supplierProductCode": "PLS-42649",
+          "price": 378.62,
+          "multiplicity": 1,
+          "validFrom": "2026-12-29",
+          "validTo": "2027-02-11"
+        },
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-coldrex",
+          "supplierProductCode": "PLS-17756",
+          "price": 314.78,
+          "multiplicity": 1,
+          "validFrom": "2026-12-29",
+          "validTo": "2027-02-11"
+        },
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-ingavirin",
+          "supplierProductCode": "PLS-17079",
+          "price": 410.57,
+          "multiplicity": 1,
+          "validFrom": "2026-12-29",
+          "validTo": "2027-02-11"
+        },
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-kagocel",
+          "supplierProductCode": "PLS-25580",
+          "price": 236.87,
+          "multiplicity": 1,
+          "validFrom": "2026-12-29",
+          "validTo": "2027-02-11"
+        },
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-arbidol",
+          "supplierProductCode": "PLS-21505",
+          "price": 339.0,
+          "multiplicity": 1,
+          "validFrom": "2026-12-29",
+          "validTo": "2027-02-11"
+        },
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-oscillococcinum",
+          "supplierProductCode": "PLS-93438",
+          "price": 536.96,
+          "multiplicity": 1,
+          "validFrom": "2026-12-29",
+          "validTo": "2027-02-11"
+        },
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-ambroxol",
+          "supplierProductCode": "PLS-33172",
+          "price": 39.83,
+          "multiplicity": 10,
+          "validFrom": "2026-12-29",
+          "validTo": "2027-02-11"
+        },
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-acc",
+          "supplierProductCode": "PLS-97311",
+          "price": 330.32,
+          "multiplicity": 1,
+          "validFrom": "2026-12-29",
+          "validTo": "2027-02-11"
+        },
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-strepsils",
+          "supplierProductCode": "PLS-24303",
+          "price": 279.14,
+          "multiplicity": 1,
+          "validFrom": "2026-12-29",
+          "validTo": "2027-02-11"
+        },
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-tantum",
+          "supplierProductCode": "PLS-76014",
+          "price": 321.58,
+          "multiplicity": 1,
+          "validFrom": "2026-12-29",
+          "validTo": "2027-02-11"
+        },
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-omeprazole",
+          "supplierProductCode": "PLS-80120",
+          "price": 63.08,
+          "multiplicity": 1,
+          "validFrom": "2026-12-29",
+          "validTo": "2027-02-11"
+        },
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-enalapril",
+          "supplierProductCode": "PLS-25234",
+          "price": 33.15,
+          "multiplicity": 1,
+          "validFrom": "2026-12-29",
+          "validTo": "2027-02-11"
+        },
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-amlodipine",
+          "supplierProductCode": "PLS-04272",
+          "price": 47.28,
+          "multiplicity": 1,
+          "validFrom": "2026-12-29",
+          "validTo": "2027-02-11"
+        },
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-bisoprolol",
+          "supplierProductCode": "PLS-08044",
+          "price": 67.57,
+          "multiplicity": 1,
+          "validFrom": "2026-12-29",
+          "validTo": "2027-02-11"
+        }
+      ]
+    }
+  }
+}
