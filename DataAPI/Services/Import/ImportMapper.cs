@@ -71,6 +71,59 @@ public sealed class ImportMapper
         Price = Math.Max(0, Decimal("Price"))
     });
 
+    public List<Supplier> Suppliers(ImportSection section) => Map(section, () => new Supplier
+    {
+        Id = Text("Id"),
+        Code = Text("Code"),
+        Name = Required("Name"),
+        Inn = Text("Inn"),
+        Kpp = Text("Kpp"),
+        Priority = Math.Max(0, Int("Priority")),
+        DeliveryDays = Math.Max(0, Int("DeliveryDays")),
+        MinOrderAmount = Math.Max(0, Decimal("MinOrderAmount")),
+        Phone = Text("Phone"),
+        Email = Text("Email"),
+        Address = Text("Address"),
+        Comment = Text("Comment"),
+        IsActive = Bool("IsActive", true)
+    });
+
+    /// <summary>Id цены всегда «поставщик|товар»: одна цена поставщика на товар.</summary>
+    public List<SupplierPrice> SupplierPrices(ImportSection section) => Map(section, () =>
+    {
+        var supplierId = Required("SupplierId");
+        var productId = Required("ProductId");
+        var price = Decimal("Price");
+
+        if (price < 0)
+        {
+            Error("Price", "цена не может быть отрицательной");
+        }
+
+        var item = new SupplierPrice
+        {
+            Id = SupplierPrice.BuildId(supplierId, productId),
+            SupplierId = supplierId,
+            ProductId = productId,
+            SupplierProductCode = Text("SupplierProductCode"),
+            Price = Math.Max(0, price),
+            MinQuantity = Math.Max(0, Int("MinQuantity")),
+            Multiplicity = Math.Max(1, Int("Multiplicity", 1)),
+            Available = OptionalInt("Available"),
+            DeliveryDays = OptionalInt("DeliveryDays"),
+            ValidFrom = OptionalDate("ValidFrom"),
+            ValidTo = OptionalDate("ValidTo"),
+            UpdatedAt = DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Unspecified)
+        };
+
+        if (item.ValidFrom is { } from && item.ValidTo is { } to && from > to)
+        {
+            Error("ValidTo", "дата окончания действия раньше даты начала");
+        }
+
+        return item;
+    });
+
     public List<Stock> Stocks(ImportSection section) => Map(section, () => new Stock
     {
         Id = Text("Id"),
@@ -178,6 +231,34 @@ public sealed class ImportMapper
 
         Error(field, $"ожидается целое число, получено «{_row.Get(field)}»");
         return fallback;
+    }
+
+    private int? OptionalInt(string field)
+    {
+        if (Normalize(_row.Get(field)).Length == 0)
+        {
+            return null;
+        }
+
+        return Math.Max(0, Int(field));
+    }
+
+    private DateTime? OptionalDate(string field)
+    {
+        var text = _row.Get(field)?.Trim();
+
+        if (string.IsNullOrEmpty(text))
+        {
+            return null;
+        }
+
+        if (TryParseDate(text, out var date))
+        {
+            return date;
+        }
+
+        Error(field, $"ожидается дата (ГГГГ-ММ-ДД или ДД.ММ.ГГГГ), получено «{text}»");
+        return null;
     }
 
     private decimal Decimal(string field)

@@ -1,0 +1,397 @@
+@page "/suppliers"
+@rendermode InteractiveServer
+@using System.Globalization
+@using UI.Models
+@using UI.Components.Shared
+@inject ApiClient Api
+
+<PageTitle>Поставщики</PageTitle>
+
+<h1>Поставщики</h1>
+
+<PageHint Summary="справочник поставщиков организации и их приоритеты.">
+    <li>Приоритет: 0 — обычный поставщик, 1 — главный, 2 — следующий и т. д. Алгоритм подбора (см. «Настройки» → «Подбор поставщиков») использует приоритет при выборе поставщика.</li>
+    <li>Срок поставки и минимальная сумма заказа берутся из карточки, если в прайсе не указано иное. Заказ ниже минимальной суммы помечается в печатных формах.</li>
+    <li>Поставщиков и их цены можно загрузить через импорт (разделы «suppliers» и «supplierPrices») или ввести вручную. Цены — на странице «Цены поставщиков».</li>
+    <li>Двойной щелчок по строке открывает карточку. Поставщика, выбранного в рекомендациях, удалить нельзя — сделайте его неактивным.</li>
+</PageHint>
+
+<div class="toolbar">
+    <div class="d-flex flex-wrap gap-2 align-items-center">
+        <input class="form-control w-auto"
+               placeholder="Поиск по названию, коду или ИНН"
+               @bind="search"
+               @bind:after="ApplySearchAsync" />
+
+        <div class="form-check mb-0">
+            <input class="form-check-input" type="checkbox" id="onlyPriority" @bind="onlyPriority" @bind:after="ApplySearchAsync" />
+            <label class="form-check-label" for="onlyPriority">Только приоритетные</label>
+        </div>
+    </div>
+
+    <AuthorizeView Roles="Administrator,Manager">
+        <div class="d-flex gap-2">
+            <Button Color="ButtonColor.Secondary"
+                    Disabled="@(SelectedIds.Count == 0)"
+                    @onclick="DeleteSelectedAsync">
+                Удалить
+            </Button>
+
+            <Button Color="ButtonColor.Primary"
+                    @onclick="OpenCreateAsync">
+                Добавить
+            </Button>
+        </div>
+    </AuthorizeView>
+</div>
+
+@if (errorMessage is not null)
+{
+    <div class="alert alert-danger">
+        @errorMessage
+    </div>
+}
+
+<div class="summary-tiles mb-3">
+    <div class="summary-tile">
+        <div class="text-muted small">Поставщиков</div>
+        <div class="fs-5 fw-semibold">@paged.TotalCount</div>
+    </div>
+    <div class="summary-tile">
+        <div class="text-muted small">Действующих цен</div>
+        <div class="fs-5 fw-semibold">@summary.Values.Sum(x => x.ActivePrices)</div>
+    </div>
+    <div class="summary-tile">
+        <div class="text-muted small">Позиций в закупке</div>
+        <div class="fs-5 fw-semibold">@summary.Values.Sum(x => x.Positions)</div>
+    </div>
+    <div class="summary-tile">
+        <div class="text-muted small">Сумма закупки</div>
+        <div class="fs-5 fw-semibold">@Money(summary.Values.Sum(x => x.Amount))</div>
+    </div>
+</div>
+
+<EntityTable TItem="Supplier"
+             Items="paged.Items"
+             Columns="columns"
+             KeySelector="x => x.Id"
+             @bind-SelectedIds="SelectedIds"
+             SortColumn="sortColumn"
+             SortAscending="sortAscending"
+             SortChanged="OnSortChangedAsync"
+             ItemDoubleClicked="OpenEditAsync" />
+
+<Pagination class="mt-3 justify-content-center"
+            TotalPages="TotalPages"
+            Page="page"
+            PageSize="pageSize"
+            TotalCount="paged.TotalCount"
+            PageChanged="OnPageChangedAsync" />
+
+<EntityEditModal TItem="Supplier"
+                 @ref="modal"
+                 Title="@modalTitle"
+                 Item="editing"
+                 FormTemplate="SupplierForm"
+                 OnSave="SaveAsync" />
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    private List<EntityColumn<Supplier>> columns = [];
+    private PagedResult<Supplier> paged = new();
+    private Dictionary<string, SupplierSummary> summary = [];
+    private HashSet<string> SelectedIds = [];
+
+    private EntityEditModal<Supplier> modal = default!;
+    private Supplier editing = new();
+    private string modalTitle = "Новый поставщик";
+
+    private string search = string.Empty;
+    private string appliedSearch = string.Empty;
+    private bool onlyPriority;
+    private string? errorMessage;
+
+    private int page = 1;
+    private int pageSize = 20;
+    private EntityColumn<Supplier>? sortColumn;
+    private bool sortAscending = true;
+
+    private int TotalPages =>
+        pageSize == 0 ? 0 : (int)Math.Ceiling(paged.TotalCount / (double)pageSize);
+
+    private static string Money(decimal value) => value.ToString("#,##0.00", Ru) + " ₽";
+
+    private SupplierSummary Summary(Supplier supplier) =>
+        summary.TryGetValue(supplier.Id, out var item) ? item : new SupplierSummary();
+
+    protected override void OnInitialized()
+    {
+        columns =
+        [
+            new EntityColumn<Supplier>
+            {
+                Name = nameof(Supplier.Code),
+                Header = "Код",
+                Width = 1,
+                ValueSelector = x => x.Code,
+                CellTemplate = x => @<span>@x.Code</span>
+            },
+            new EntityColumn<Supplier>
+            {
+                Name = nameof(Supplier.Name),
+                Header = "Наименование",
+                Width = 3,
+                ValueSelector = x => x.Name,
+                CellTemplate = x => @<div>
+                    <div>@x.Name</div>
+                    @if (!string.IsNullOrWhiteSpace(x.Phone) || !string.IsNullOrWhiteSpace(x.Email))
+                    {
+                        <div class="small text-muted">@string.Join(" · ", new[] { x.Phone, x.Email }.Where(v => !string.IsNullOrWhiteSpace(v)))</div>
+                    }
+                </div>
+            },
+            new EntityColumn<Supplier>
+            {
+                Name = nameof(Supplier.Inn),
+                Header = "ИНН / КПП",
+                Width = 2,
+                ValueSelector = x => x.Inn,
+                CellTemplate = x => @<span>@x.Inn@(string.IsNullOrWhiteSpace(x.Kpp) ? "" : " / " + x.Kpp)</span>
+            },
+            new EntityColumn<Supplier>
+            {
+                Name = nameof(Supplier.Priority),
+                Header = "Приоритет",
+                Width = 1,
+                ValueSelector = x => x.Priority,
+                CellTemplate = x => @<span class="badge @(x.Priority > 0 ? "badge-brand" : "badge-neutral")">@(x.Priority > 0 ? x.Priority.ToString() : "—")</span>
+            },
+            new EntityColumn<Supplier>
+            {
+                Name = nameof(Supplier.DeliveryDays),
+                Header = "Поставка, дн.",
+                Width = 1,
+                ValueSelector = x => x.DeliveryDays,
+                CellTemplate = x => @<span>@x.DeliveryDays</span>
+            },
+            new EntityColumn<Supplier>
+            {
+                Name = nameof(Supplier.MinOrderAmount),
+                Header = "Мин. заказ",
+                Width = 1,
+                ValueSelector = x => x.MinOrderAmount,
+                CellTemplate = x => @<span>@(x.MinOrderAmount > 0 ? Money(x.MinOrderAmount) : "—")</span>
+            },
+            new EntityColumn<Supplier>
+            {
+                Name = "Prices",
+                Header = "Цены",
+                Width = 1,
+                ValueSelector = x => Summary(x).ActivePrices,
+                CellTemplate = x => @<span title="Действующих / всего">@Summary(x).ActivePrices / @Summary(x).Prices</span>
+            },
+            new EntityColumn<Supplier>
+            {
+                Name = "Purchase",
+                Header = "В закупке",
+                Width = 1,
+                ValueSelector = x => Summary(x).Amount,
+                CellTemplate = x => @<div>
+                    <div>@Money(Summary(x).Amount)</div>
+                    <div class="small text-muted">@Summary(x).Positions поз.</div>
+                </div>
+            },
+            new EntityColumn<Supplier>
+            {
+                Name = nameof(Supplier.IsActive),
+                Header = "Статус",
+                Width = 1,
+                ValueSelector = x => x.IsActive,
+                CellTemplate = x => @<span class="badge @(x.IsActive ? "badge-brand" : "bg-secondary")">@(x.IsActive ? "Активен" : "Не активен")</span>
+            }
+        ];
+
+        sortColumn = columns.First(x => x.Name == nameof(Supplier.Name));
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+    }
+
+    private RenderFragment<Supplier> SupplierForm => supplier => @<div class="row g-3">
+        <div class="col-md-3">
+            <label class="form-label">Код</label>
+            <input class="form-control" @bind="supplier.Code" />
+        </div>
+        <div class="col-md-9">
+            <label class="form-label">Наименование</label>
+            <input class="form-control" @bind="supplier.Name" />
+        </div>
+        <div class="col-md-4">
+            <label class="form-label">ИНН</label>
+            <input class="form-control" inputmode="numeric" maxlength="12" @bind="supplier.Inn" />
+        </div>
+        <div class="col-md-4">
+            <label class="form-label">КПП</label>
+            <input class="form-control" inputmode="numeric" maxlength="9" @bind="supplier.Kpp" />
+        </div>
+        <div class="col-md-4">
+            <label class="form-label">Приоритет</label>
+            <input class="form-control" type="number" min="0" max="99" @bind="supplier.Priority" />
+            <div class="form-text">0 — не приоритетный, 1 — главный.</div>
+        </div>
+        <div class="col-md-4">
+            <label class="form-label">Срок поставки, дней</label>
+            <input class="form-control" type="number" min="0" max="365" @bind="supplier.DeliveryDays" />
+        </div>
+        <div class="col-md-4">
+            <label class="form-label">Минимальная сумма заказа, ₽</label>
+            <input class="form-control" type="number" min="0" step="0.01" @bind="supplier.MinOrderAmount" />
+        </div>
+        <div class="col-md-4">
+            <label class="form-label">Телефон</label>
+            <input class="form-control" type="tel" @bind="supplier.Phone" />
+        </div>
+        <div class="col-md-6">
+            <label class="form-label">Электронная почта</label>
+            <input class="form-control" type="email" @bind="supplier.Email" />
+        </div>
+        <div class="col-md-6">
+            <label class="form-label">Адрес</label>
+            <input class="form-control" @bind="supplier.Address" />
+        </div>
+        <div class="col-12">
+            <label class="form-label">Комментарий</label>
+            <textarea class="form-control" rows="2" @bind="supplier.Comment"></textarea>
+        </div>
+        <div class="col-12">
+            <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="supplierActive" @bind="supplier.IsActive" />
+                <label class="form-check-label" for="supplierActive">Активен (участвует в подборе)</label>
+            </div>
+        </div>
+    </div>;
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            paged = await Api.GetPaged<Supplier>(
+                "api/suppliers",
+                page,
+                pageSize,
+                appliedSearch,
+                sortColumn?.Name,
+                !sortAscending,
+                filters: new Dictionary<string, string?>
+                {
+                    ["priorityOnly"] = onlyPriority ? "true" : null
+                });
+
+            summary = (await Api.GetSupplierSummaryAsync()).ToDictionary(x => x.SupplierId);
+            SelectedIds = [];
+            errorMessage = null;
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = "Не удалось загрузить поставщиков. Проверьте подключение к API.";
+            Console.Error.WriteLine(ex);
+        }
+    }
+
+    private async Task ApplySearchAsync()
+    {
+        appliedSearch = search;
+        page = 1;
+
+        await LoadAsync();
+    }
+
+    private async Task OnSortChangedAsync(EntityColumn<Supplier> column)
+    {
+        if (sortColumn?.Name == column.Name)
+        {
+            sortAscending = !sortAscending;
+        }
+        else
+        {
+            sortColumn = column;
+            sortAscending = true;
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task OnPageChangedAsync(int newPage)
+    {
+        page = newPage;
+
+        await LoadAsync();
+    }
+
+    private async Task OpenCreateAsync()
+    {
+        modalTitle = "Новый поставщик";
+        editing = new Supplier();
+
+        await modal.ShowAsync(editing);
+    }
+
+    private async Task OpenEditAsync(Supplier supplier)
+    {
+        modalTitle = "Карточка поставщика";
+
+        editing = new Supplier
+        {
+            Id = supplier.Id,
+            Code = supplier.Code,
+            Name = supplier.Name,
+            Inn = supplier.Inn,
+            Kpp = supplier.Kpp,
+            Priority = supplier.Priority,
+            DeliveryDays = supplier.DeliveryDays,
+            MinOrderAmount = supplier.MinOrderAmount,
+            Phone = supplier.Phone,
+            Email = supplier.Email,
+            Address = supplier.Address,
+            Comment = supplier.Comment,
+            IsActive = supplier.IsActive
+        };
+
+        await modal.ShowAsync(editing);
+    }
+
+    private async Task SaveAsync(Supplier supplier)
+    {
+        if (string.IsNullOrWhiteSpace(supplier.Name))
+        {
+            throw new InvalidOperationException("Наименование поставщика обязательно.");
+        }
+
+        if (string.IsNullOrWhiteSpace(supplier.Id))
+        {
+            await Api.Create("api/suppliers", supplier);
+        }
+        else
+        {
+            await Api.Update("api/suppliers", supplier.Id, supplier);
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task DeleteSelectedAsync()
+    {
+        try
+        {
+            await Api.DeleteMany("api/suppliers", SelectedIds);
+            await LoadAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+}

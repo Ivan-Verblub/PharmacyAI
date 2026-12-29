@@ -1,0 +1,300 @@
+@page "/purchase-forms"
+@rendermode InteractiveServer
+@using System.Globalization
+@using System.Text
+@using UI.Models
+@using UI.Components.Shared
+@inject ApiClient Api
+
+<PageTitle>Печатные формы закупок</PageTitle>
+
+<h1>Печатные формы закупок</h1>
+
+<PageHint Summary="заказы поставщикам, сводная ведомость и анализ закупок по текущим рекомендациям.">
+    <li>Задайте отбор (филиал, группа, поставщик) и нажмите «Сформировать». Данные берутся из рекомендаций с выбранными поставщиками.</li>
+    <li>«Заказ поставщику» печатается отдельным листом на каждого поставщика с реквизитами, артикулами и итогом. Кнопка «Заказ» в строке поставщика открывает заказ только ему.</li>
+    <li>«Сводная ведомость» показывает итоги по поставщикам и филиалам, «Анализ закупок» — лучшую цену, переплату и причину выбора по каждой позиции.</li>
+    <li>Формы открываются в новой вкладке. Нажмите «Печать» или Ctrl+P; можно сохранить в PDF. Формы печатаются в светлом оформлении при любой теме.</li>
+    <li>Предупреждение «ниже минимального заказа» значит, что сумма заказа меньше минимальной суммы из карточки поставщика.</li>
+</PageHint>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <div class="row g-3 align-items-end">
+            <div class="col-md-3">
+                <BranchSelect Branches="branches" IncludeAll="true" @bind-Value="branchId" />
+            </div>
+            <div class="col-md-3">
+                <GroupSelect Groups="groups" @bind-Value="groupId" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Поставщик</label>
+                <select class="form-select" @bind="supplierId">
+                    <option value="">Все поставщики</option>
+                    <option value="none">Без поставщика</option>
+                    @foreach (var supplier in suppliers)
+                    {
+                        <option value="@supplier.Id">@supplier.Name</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-3 d-flex flex-wrap gap-2 justify-content-md-end">
+                @if (report is not null && report.Lines.Count > 0)
+                {
+                    <a class="btn btn-outline-primary" href="@CsvHref" download="@CsvFileName">CSV</a>
+                }
+                <Button Color="ButtonColor.Primary" Disabled="@loading" @onclick="BuildAsync">
+                    @(loading ? "Формирование…" : "Сформировать")
+                </Button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@if (errorMessage is not null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+@if (report is not null)
+{
+    <div class="d-flex flex-wrap gap-2 mb-3">
+        <a class="btn btn-outline-secondary" target="_blank" href="@PrintHref("order", null)">Заказы поставщикам</a>
+        <a class="btn btn-outline-secondary" target="_blank" href="@PrintHref("summary", null)">Сводная ведомость</a>
+        <a class="btn btn-outline-secondary" target="_blank" href="@PrintHref("analysis", null)">Анализ закупок</a>
+    </div>
+
+    <div class="summary-tiles mb-3">
+        <div class="summary-tile">
+            <div class="text-muted small">Позиций</div>
+            <div class="fs-5 fw-semibold">@report.Lines.Count</div>
+        </div>
+        <div class="summary-tile">
+            <div class="text-muted small">Сумма закупки</div>
+            <div class="fs-5 fw-semibold">@Money(report.TotalAmount)</div>
+        </div>
+        <div class="summary-tile">
+            <div class="text-muted small">Переплата к лучшим ценам</div>
+            <div class="fs-5 fw-semibold @(report.TotalOverpay > 0 ? "text-warning" : "")">@Money(report.TotalOverpay)</div>
+        </div>
+        <div class="summary-tile">
+            <div class="text-muted small">Без поставщика</div>
+            <div class="fs-5 fw-semibold @(report.Unassigned > 0 ? "text-danger" : "")">@report.Unassigned</div>
+        </div>
+    </div>
+
+    <div class="small text-muted mb-2">
+        Алгоритм подбора: @report.AlgorithmTitle
+        @if (report.PurchaseFrom is not null)
+        {
+            <span> · период закупки @report.PurchaseFrom?.ToString("dd.MM.yyyy") – @report.PurchaseTo?.ToString("dd.MM.yyyy")</span>
+        }
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header fw-semibold">По поставщикам</div>
+        <div class="card-body">
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Поставщик</th>
+                            <th class="text-end">Позиций</th>
+                            <th class="text-end">Сумма</th>
+                            <th class="text-end">Переплата</th>
+                            <th class="text-end">Мин. заказ</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var supplier in report.Suppliers)
+                        {
+                            <tr>
+                                <td>
+                                    @(supplier.SupplierId is null ? "Без поставщика" : supplier.SupplierName)
+                                    @if (supplier.BelowMinOrder)
+                                    {
+                                        <span class="badge bg-warning text-dark ms-1">ниже минимального заказа</span>
+                                    }
+                                </td>
+                                <td class="text-end">@supplier.Positions</td>
+                                <td class="text-end text-nowrap">@Money(supplier.Amount)</td>
+                                <td class="text-end text-nowrap">@Money(supplier.Overpay)</td>
+                                <td class="text-end text-nowrap">@(supplier.MinOrderAmount > 0 ? Money(supplier.MinOrderAmount) : "—")</td>
+                                <td class="text-end">
+                                    @if (supplier.SupplierId is not null)
+                                    {
+                                        <a class="btn btn-sm btn-outline-primary" target="_blank" href="@PrintHref("order", supplier.SupplierId)">Заказ</a>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header fw-semibold">По филиалам</div>
+        <div class="card-body">
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Филиал</th>
+                            <th class="text-end">Позиций</th>
+                            <th class="text-end">Сумма</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var branch in report.Branches)
+                        {
+                            <tr>
+                                <td>@branch.BranchName</td>
+                                <td class="text-end">@branch.Positions</td>
+                                <td class="text-end text-nowrap">@Money(branch.Amount)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    [SupplyParameterFromQuery(Name = "branchId")]
+    private string? QueryBranchId { get; set; }
+
+    [SupplyParameterFromQuery(Name = "supplierId")]
+    private string? QuerySupplierId { get; set; }
+
+    private List<Branch> branches = [];
+    private List<Supplier> suppliers = [];
+    private List<ProductGroupNode> groups = [];
+
+    private string branchId = string.Empty;
+    private string groupId = string.Empty;
+    private string supplierId = string.Empty;
+
+    private PurchaseReport? report;
+    private bool loading;
+    private string? errorMessage;
+
+    private static string Money(decimal value) => value.ToString("#,##0.00", Ru) + " ₽";
+
+    protected override async Task OnInitializedAsync()
+    {
+        branchId = QueryBranchId ?? string.Empty;
+        supplierId = QuerySupplierId ?? string.Empty;
+
+        try
+        {
+            branches = await Api.GetAll<Branch>("api/branches");
+            suppliers = (await Api.GetAll<Supplier>("api/suppliers")).OrderBy(x => x.Name).ToList();
+            groups = await Api.GetProductGroupTreeAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = "Не удалось загрузить справочники. Проверьте подключение к API.";
+            Console.Error.WriteLine(ex);
+        }
+
+        await BuildAsync();
+    }
+
+    private async Task BuildAsync()
+    {
+        loading = true;
+        errorMessage = null;
+
+        try
+        {
+            report = await Api.GetPurchaseReportAsync(new PurchaseReportRequest
+            {
+                BranchId = Empty(branchId),
+                GroupId = Empty(groupId),
+                SupplierId = Empty(supplierId)
+            });
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private static string? Empty(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
+    private string PrintHref(string form, string? forSupplierId)
+    {
+        var query = new List<string> { "form=" + form };
+
+        void Add(string key, string? value)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                query.Add(key + "=" + Uri.EscapeDataString(value));
+            }
+        }
+
+        Add("branchId", branchId);
+        Add("groupId", groupId);
+        Add("supplierId", forSupplierId ?? supplierId);
+
+        return "print/purchases?" + string.Join('&', query);
+    }
+
+    private string CsvFileName => $"purchases-{DateTime.Now:yyyyMMdd-HHmm}.csv";
+
+    private string CsvHref
+    {
+        get
+        {
+            var sb = new StringBuilder();
+            sb.Append('\uFEFF');
+            sb.AppendLine("Поставщик;Артикул;Товар;Группа;Филиал;Ед.;Потребность;К заказу;Цена;Сумма;Лучшая цена;Лучший поставщик;Переплата;Срок, дн.;Способ выбора;Причина выбора");
+
+            foreach (var line in report?.Lines ?? [])
+            {
+                sb.Append(Csv(line.SupplierName)).Append(';')
+                  .Append(Csv(line.SupplierProductCode)).Append(';')
+                  .Append(Csv(line.ProductName)).Append(';')
+                  .Append(Csv(line.GroupPath)).Append(';')
+                  .Append(Csv(line.BranchName)).Append(';')
+                  .Append(Csv(line.UnitName)).Append(';')
+                  .Append(line.Quantity).Append(';')
+                  .Append(line.OrderQuantity).Append(';')
+                  .Append(line.Price?.ToString("0.00", Ru)).Append(';')
+                  .Append(line.Amount.ToString("0.00", Ru)).Append(';')
+                  .Append(line.BestPrice?.ToString("0.00", Ru)).Append(';')
+                  .Append(Csv(line.BestSupplierName)).Append(';')
+                  .Append(line.Overpay.ToString("0.00", Ru)).Append(';')
+                  .Append(line.DeliveryDays).Append(';')
+                  .Append(Csv(SupplierSelectionModes.Title(line.Selection))).Append(';')
+                  .Append(Csv(line.SelectionReason))
+                  .AppendLine();
+            }
+
+            return "data:text/csv;charset=utf-8," + Uri.EscapeDataString(sb.ToString());
+        }
+    }
+
+    private static string Csv(string value)
+    {
+        const char quote = '"';
+
+        if (value.IndexOfAny([';', quote, '\n', '\r']) < 0)
+        {
+            return value;
+        }
+
+        return quote + value.Replace("\"", "\"\"") + quote;
+    }
+}

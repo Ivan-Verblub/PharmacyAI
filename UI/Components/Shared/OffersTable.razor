@@ -1,0 +1,121 @@
+@using System.Globalization
+
+@* Таблица предложений поставщиков по товару: цена, партия, срок, ограничения.
+   При заданном OnSelect строки можно выбирать (ручной выбор поставщика). *@
+
+@if (Offers.Count == 0)
+{
+    <div class="alert alert-warning mb-0">
+        Нет действующих цен поставщиков на этот товар. Загрузите прайс или добавьте цену на странице «Цены поставщиков».
+    </div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0">
+            <thead>
+                <tr>
+                    @if (OnSelect.HasDelegate)
+                    {
+                        <th style="width: 2rem"></th>
+                    }
+                    <th>Поставщик</th>
+                    <th class="text-end">Цена</th>
+                    <th class="text-end">К заказу</th>
+                    <th class="text-end">Сумма</th>
+                    <th class="text-end">Срок, дн.</th>
+                    <th>Отметки</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var offer in Offers)
+                {
+                    var selected = OnSelect.HasDelegate ? offer.SupplierId == SelectedSupplierId : offer.IsSelected;
+
+                    <tr class="@(selected ? "offer-row-selected" : "") @(offer.Eligible ? "" : "offer-row-disabled")"
+                        style="@(OnSelect.HasDelegate ? "cursor: pointer" : "")"
+                        @onclick="() => SelectAsync(offer)">
+                        @if (OnSelect.HasDelegate)
+                        {
+                            <td>
+                                <input class="form-check-input" type="radio" name="offerChoice" checked="@selected" />
+                            </td>
+                        }
+                        <td>
+                            <div>@offer.SupplierName</div>
+                            <div class="small text-muted">
+                                @(offer.Priority > 0 ? $"приоритет {offer.Priority}" : "без приоритета")
+                                @if (!string.IsNullOrWhiteSpace(offer.SupplierProductCode))
+                                {
+                                    <span> · @offer.SupplierProductCode</span>
+                                }
+                            </div>
+                        </td>
+                        <td class="text-end text-nowrap @(offer.IsBest ? "fw-semibold" : "")">@Money(offer.Price)</td>
+                        <td class="text-end text-nowrap">
+                            @offer.OrderQuantity
+                            @if (offer.MinQuantity > 0 || offer.Multiplicity > 1)
+                            {
+                                <div class="small text-muted">@string.Join(", ", new[] { offer.MinQuantity > 0 ? $"партия от {offer.MinQuantity}" : "", offer.Multiplicity > 1 ? $"кратн. {offer.Multiplicity}" : "" }.Where(x => x.Length > 0))</div>
+                            }
+                        </td>
+                        <td class="text-end text-nowrap">@Money(offer.Amount)</td>
+                        <td class="text-end">@offer.DeliveryDays</td>
+                        <td>
+                            <div class="d-flex flex-wrap gap-1">
+                                @if (offer.IsBest)
+                                {
+                                    <span class="badge badge-brand">Лучшая цена</span>
+                                }
+                                @if (offer.IsSelected)
+                                {
+                                    <span class="badge bg-primary">Выбран</span>
+                                }
+                                @if (offer.IsPinned)
+                                {
+                                    <span class="badge badge-neutral">Закреплён</span>
+                                }
+                                @if (offer.Score is { } score)
+                                {
+                                    <span class="badge badge-neutral" title="Взвешенная оценка, меньше — лучше">S = @score.ToString("0.###", Ru)</span>
+                                }
+                                @if (!offer.Eligible)
+                                {
+                                    <span class="badge bg-warning text-dark">@offer.Restriction</span>
+                                }
+                                else if (!string.IsNullOrWhiteSpace(offer.Restriction))
+                                {
+                                    <span class="small text-muted">@offer.Restriction</span>
+                                }
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    [Parameter]
+    public IReadOnlyList<SupplierOffer> Offers { get; set; } = [];
+
+    /// <summary>Поставщик, отмеченный в режиме выбора.</summary>
+    [Parameter]
+    public string? SelectedSupplierId { get; set; }
+
+    [Parameter]
+    public EventCallback<SupplierOffer> OnSelect { get; set; }
+
+    private static string Money(decimal value) => value.ToString("#,##0.00", Ru) + " ₽";
+
+    private async Task SelectAsync(SupplierOffer offer)
+    {
+        if (OnSelect.HasDelegate)
+        {
+            await OnSelect.InvokeAsync(offer);
+        }
+    }
+}

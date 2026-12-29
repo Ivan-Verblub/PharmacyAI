@@ -99,6 +99,79 @@
         "price": 129.0
       }
     ],
+    "suppliers": [
+      {
+        "id": "sup-protek",
+        "code": "P01",
+        "name": "ЗАО «Протек»",
+        "inn": "7724053916",
+        "kpp": "772401001",
+        "priority": 1,
+        "deliveryDays": 2,
+        "minOrderAmount": 5000,
+        "phone": "+7 (495) 737-35-00",
+        "email": "order@protek.ru",
+        "address": "г. Москва",
+        "comment": "",
+        "isActive": true
+      },
+      {
+        "id": "sup-puls",
+        "code": "P02",
+        "name": "ООО «Фармкомпания Пульс»",
+        "inn": "5047045359",
+        "kpp": "504701001",
+        "priority": 0,
+        "deliveryDays": 4,
+        "minOrderAmount": 0,
+        "phone": "",
+        "email": "zakaz@pulse.ru",
+        "address": "",
+        "comment": "",
+        "isActive": true
+      }
+    ],
+    "supplierPrices": {
+      "mode": "Full",
+      "items": [
+        {
+          "supplierId": "sup-protek",
+          "productId": "p-paracetamol",
+          "supplierProductCode": "100245",
+          "price": 41.5,
+          "minQuantity": 10,
+          "multiplicity": 10,
+          "available": 500,
+          "deliveryDays": null,
+          "validFrom": "2026-12-01",
+          "validTo": "2027-01-31"
+        },
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-paracetamol",
+          "supplierProductCode": "PA-500",
+          "price": 39.9,
+          "minQuantity": 0,
+          "multiplicity": 1,
+          "available": null,
+          "deliveryDays": 5,
+          "validFrom": "2026-12-15",
+          "validTo": null
+        },
+        {
+          "supplierId": "sup-puls",
+          "productId": "p-vitc",
+          "supplierProductCode": "VC-500",
+          "price": 118.0,
+          "minQuantity": 0,
+          "multiplicity": 1,
+          "available": 120,
+          "deliveryDays": null,
+          "validFrom": null,
+          "validTo": null
+        }
+      ]
+    },
     "stocks": [
       {
         "id": "s-1",

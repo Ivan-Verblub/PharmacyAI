@@ -111,6 +111,17 @@ public class Recommendation
     public string PurchasePeriod { get; set; } = string.Empty;
     public bool HasCalculation { get; set; }
 
+    public string? SupplierId { get; set; }
+    public decimal? SupplierPrice { get; set; }
+    public int SupplierQuantity { get; set; }
+    public decimal? SupplierAmount { get; set; }
+    public decimal? BestPrice { get; set; }
+    public string SupplierSelection { get; set; } = "None";
+    public string SupplierReason { get; set; } = string.Empty;
+
+    /// <summary>Цена выбранного поставщика выше лучшей.</summary>
+    public bool HasOverpay => SupplierPrice is { } price && BestPrice is { } best && price > best;
+
     public bool MinPurchaseApplied =>
         MinPurchaseQuantity > 0 && CalculatedQuantity < MinPurchaseQuantity;
 }
@@ -123,6 +134,8 @@ public class BranchRecommendationSummary
     public int TotalQuantity { get; set; }
     public int CalculatedQuantity { get; set; }
     public int MinAppliedPositions { get; set; }
+    public decimal Amount { get; set; }
+    public int WithoutSupplier { get; set; }
 }
 
 public class PagedResult<T>
@@ -173,5 +186,6 @@ public class IntegrationSettings
     public AnalysisSettings Analysis { get; set; } = new();
     public AnomalySettings Anomalies { get; set; } = new();
     public AbcXyzSettings AbcXyz { get; set; } = new();
+    public SupplierSelectionSettings Suppliers { get; set; } = new();
     public ImportSettings Import { get; set; } = new();
 }

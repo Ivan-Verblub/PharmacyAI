@@ -1,0 +1,423 @@
+@page "/print/purchases"
+@layout UI.Components.Layout.PrintLayout
+@rendermode InteractiveServer
+@using System.Globalization
+@using UI.Models
+@inject ApiClient Api
+@inject IJSRuntime JS
+
+<PageTitle>@FormTitle</PageTitle>
+
+<div class="print-toolbar">
+    <a class="btn btn-sm btn-outline-secondary" href="purchase-forms">← К печатным формам</a>
+    <div class="d-flex flex-wrap gap-2">
+        <a class="btn btn-sm btn-outline-secondary @(Form == "order" ? "active" : "")" href="@Href("order")">Заказы</a>
+        <a class="btn btn-sm btn-outline-secondary @(Form == "summary" ? "active" : "")" href="@Href("summary")">Сводная ведомость</a>
+        <a class="btn btn-sm btn-outline-secondary @(Form == "analysis" ? "active" : "")" href="@Href("analysis")">Анализ</a>
+        <button type="button" class="btn btn-sm btn-primary" @onclick="PrintAsync" disabled="@(report is null)">Печать</button>
+    </div>
+</div>
+
+@if (errorMessage is not null)
+{
+    <div class="alert alert-danger m-3">@errorMessage</div>
+}
+else if (report is null)
+{
+    <div class="p-4 text-muted">Формирование…</div>
+}
+else if (report.Lines.Count == 0)
+{
+    <div class="print-sheet">
+        <p>Нет позиций для печати: проверьте отбор или выполните анализ закупок.</p>
+    </div>
+}
+else if (Form == "order")
+{
+    @foreach (var supplier in report.Suppliers.Where(x => x.SupplierId is not null))
+    {
+        var lines = report.Lines.Where(x => x.SupplierId == supplier.SupplierId)
+                                .OrderBy(x => x.BranchName).ThenBy(x => x.ProductName).ToList();
+        var number = OrderNumber(supplier.SupplierId!);
+
+        <section class="print-sheet">
+            <h1 class="print-title">Заказ поставщику № @number от @report.GeneratedAt.ToLocalTime().ToString("dd.MM.yyyy")</h1>
+
+            <table class="print-requisites">
+                <tr>
+                    <th>Поставщик:</th>
+                    <td>
+                        <strong>@supplier.SupplierName</strong>@Requisites(supplier.Inn, supplier.Kpp)
+                        @if (!string.IsNullOrWhiteSpace(supplier.Address))
+                        {
+                            <span>, @supplier.Address</span>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(supplier.Phone) || !string.IsNullOrWhiteSpace(supplier.Email))
+                        {
+                            <div>@string.Join(", ", new[] { supplier.Phone, supplier.Email }.Where(v => !string.IsNullOrWhiteSpace(v)))</div>
+                        }
+                    </td>
+                </tr>
+                <tr>
+                    <th>Покупатель:</th>
+                    <td><strong>@report.OrganizationName</strong>@Requisites(report.OrganizationInn, report.OrganizationKpp)</td>
+                </tr>
+                <tr>
+                    <th>Доставка:</th>
+                    <td>@DeliveryText(lines)</td>
+                </tr>
+            </table>
+
+            <table class="print-table">
+                <thead>
+                    <tr>
+                        <th>№</th>
+                        <th>Артикул</th>
+                        <th>Товар</th>
+                        <th>Ед.</th>
+                        <th class="num">Кол-во</th>
+                        <th class="num">Цена, ₽</th>
+                        <th class="num">Сумма, ₽</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @{ var index = 0; }
+                    @foreach (var group in lines.GroupBy(x => x.BranchName))
+                    {
+                        @if (MultipleBranches(lines))
+                        {
+                            <tr class="print-group"><td colspan="7">Филиал: @group.Key</td></tr>
+                        }
+                        @foreach (var line in group)
+                        {
+                            index++;
+                            <tr>
+                                <td>@index</td>
+                                <td>@line.SupplierProductCode</td>
+                                <td>@line.ProductName</td>
+                                <td>@line.UnitName</td>
+                                <td class="num">@line.OrderQuantity</td>
+                                <td class="num">@Num(line.Price ?? 0)</td>
+                                <td class="num">@Num(line.Amount)</td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <td colspan="6" class="num">Итого:</td>
+                        <td class="num">@Num(supplier.Amount)</td>
+                    </tr>
+                </tfoot>
+            </table>
+
+            <p class="print-total">
+                Всего наименований @lines.Count, на сумму @Num(supplier.Amount) ₽.
+                @if (supplier.BelowMinOrder)
+                {
+                    <span class="print-warning">Сумма заказа ниже минимальной суммы поставщика (@Num(supplier.MinOrderAmount) ₽).</span>
+                }
+            </p>
+
+            <div class="print-signatures">
+                <div>Заказ сформировал ____________________ /@UserName/</div>
+                <div>Руководитель ____________________ /____________/</div>
+            </div>
+        </section>
+    }
+
+    @if (report.Unassigned > 0)
+    {
+        <div class="print-sheet print-note">
+            Позиций без поставщика: @report.Unassigned. Они не вошли в заказы — назначьте поставщика на странице «Рекомендации».
+        </div>
+    }
+}
+else if (Form == "summary")
+{
+    <section class="print-sheet">
+        <h1 class="print-title">Сводная ведомость закупок</h1>
+        <div class="print-subtitle">@report.OrganizationName@Requisites(report.OrganizationInn, report.OrganizationKpp) · @PeriodText · сформирована @report.GeneratedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</div>
+
+        <h2 class="print-h2">По поставщикам</h2>
+        <table class="print-table">
+            <thead>
+                <tr>
+                    <th>Поставщик</th>
+                    <th>ИНН</th>
+                    <th class="num">Позиций</th>
+                    <th class="num">Сумма, ₽</th>
+                    <th class="num">Доля</th>
+                    <th class="num">Мин. заказ, ₽</th>
+                    <th>Отметка</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var supplier in report.Suppliers)
+                {
+                    <tr>
+                        <td>@(supplier.SupplierId is null ? "Без поставщика" : supplier.SupplierName)</td>
+                        <td>@supplier.Inn</td>
+                        <td class="num">@supplier.Positions</td>
+                        <td class="num">@Num(supplier.Amount)</td>
+                        <td class="num">@Share(supplier.Amount)</td>
+                        <td class="num">@(supplier.MinOrderAmount > 0 ? Num(supplier.MinOrderAmount) : "—")</td>
+                        <td>@(supplier.BelowMinOrder ? "ниже минимального" : "")</td>
+                    </tr>
+                }
+            </tbody>
+            <tfoot>
+                <tr>
+                    <td colspan="2">Итого</td>
+                    <td class="num">@report.Lines.Count</td>
+                    <td class="num">@Num(report.TotalAmount)</td>
+                    <td class="num">100%</td>
+                    <td colspan="2"></td>
+                </tr>
+            </tfoot>
+        </table>
+
+        <h2 class="print-h2">По филиалам и поставщикам</h2>
+        <table class="print-table">
+            <thead>
+                <tr>
+                    <th>Филиал</th>
+                    <th>Поставщик</th>
+                    <th class="num">Позиций</th>
+                    <th class="num">Сумма, ₽</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var branch in report.Branches)
+                {
+                    var bySupplier = report.Lines.Where(x => x.BranchId == branch.BranchId)
+                        .GroupBy(x => x.SupplierId is null ? "Без поставщика" : x.SupplierName)
+                        .OrderByDescending(x => x.Sum(l => l.Amount))
+                        .ToList();
+
+                    @foreach (var group in bySupplier)
+                    {
+                        <tr>
+                            <td>@(group == bySupplier[0] ? branch.BranchName : "")</td>
+                            <td>@group.Key</td>
+                            <td class="num">@group.Count()</td>
+                            <td class="num">@Num(group.Sum(x => x.Amount))</td>
+                        </tr>
+                    }
+                    <tr class="print-group">
+                        <td colspan="2">Итого по филиалу «@branch.BranchName»</td>
+                        <td class="num">@branch.Positions</td>
+                        <td class="num">@Num(branch.Amount)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        <div class="print-signatures">
+            <div>Ответственный ____________________ /@UserName/</div>
+        </div>
+    </section>
+}
+else
+{
+    <section class="print-sheet print-landscape">
+        <h1 class="print-title">Анализ закупок</h1>
+        <div class="print-subtitle">@report.OrganizationName · @PeriodText · алгоритм подбора: @report.AlgorithmTitle · сформирован @report.GeneratedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</div>
+
+        <table class="print-kpi">
+            <tr>
+                <td><span>Позиций</span><strong>@report.Lines.Count</strong></td>
+                <td><span>Сумма закупки</span><strong>@Num(report.TotalAmount) ₽</strong></td>
+                <td><span>По лучшим ценам</span><strong>@Num(report.TotalAmount - report.TotalOverpay) ₽</strong></td>
+                <td><span>Переплата</span><strong>@Num(report.TotalOverpay) ₽ (@OverpayShare)</strong></td>
+                <td><span>Без поставщика</span><strong>@report.Unassigned</strong></td>
+            </tr>
+        </table>
+
+        @{ var warnings = report.Suppliers.Where(x => x.BelowMinOrder).ToList(); }
+        @if (warnings.Count > 0 || report.Unassigned > 0)
+        {
+            <div class="print-note">
+                @foreach (var supplier in warnings)
+                {
+                    <div>Заказ поставщику «@supplier.SupplierName» (@Num(supplier.Amount) ₽) ниже минимальной суммы @Num(supplier.MinOrderAmount) ₽.</div>
+                }
+                @if (report.Unassigned > 0)
+                {
+                    <div>Позиций без поставщика: @report.Unassigned — нет действующих цен или все предложения не подходят по условиям.</div>
+                }
+            </div>
+        }
+
+        <table class="print-table print-table-small">
+            <thead>
+                <tr>
+                    <th>Товар</th>
+                    <th>Филиал</th>
+                    <th class="num">Потр.</th>
+                    <th class="num">Заказ</th>
+                    <th>Поставщик</th>
+                    <th class="num">Цена</th>
+                    <th class="num">Лучшая цена</th>
+                    <th class="num">Переплата</th>
+                    <th class="num">Сумма</th>
+                    <th class="num">Предл.</th>
+                    <th>Выбор</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var line in report.Lines.OrderByDescending(x => x.Overpay).ThenBy(x => x.ProductName))
+                {
+                    <tr>
+                        <td>
+                            @line.ProductName
+                            @if (!string.IsNullOrWhiteSpace(line.GroupPath))
+                            {
+                                <div class="print-muted">@line.GroupPath</div>
+                            }
+                        </td>
+                        <td>@line.BranchName</td>
+                        <td class="num">@line.Quantity</td>
+                        <td class="num">@line.OrderQuantity</td>
+                        <td>@(line.SupplierId is null ? "—" : line.SupplierName)</td>
+                        <td class="num">@(line.Price is { } price ? Num(price) : "—")</td>
+                        <td class="num">
+                            @(line.BestPrice is { } best ? Num(best) : "—")
+                            @if (line.BestPrice is not null && line.BestSupplierName != line.SupplierName)
+                            {
+                                <div class="print-muted">@line.BestSupplierName</div>
+                            }
+                        </td>
+                        <td class="num">@(line.Overpay > 0 ? Num(line.Overpay) : "")</td>
+                        <td class="num">@Num(line.Amount)</td>
+                        <td class="num">@line.OffersCount</td>
+                        <td>
+                            <strong>@SupplierSelectionModes.Title(line.Selection)</strong>
+                            <div class="print-muted">@line.SelectionReason</div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+            <tfoot>
+                <tr>
+                    <td colspan="7">Итого</td>
+                    <td class="num">@Num(report.TotalOverpay)</td>
+                    <td class="num">@Num(report.TotalAmount)</td>
+                    <td colspan="2"></td>
+                </tr>
+            </tfoot>
+        </table>
+    </section>
+}
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthState { get; set; }
+
+    [SupplyParameterFromQuery(Name = "form")]
+    private string? QueryForm { get; set; }
+
+    [SupplyParameterFromQuery(Name = "branchId")]
+    private string? BranchId { get; set; }
+
+    [SupplyParameterFromQuery(Name = "supplierId")]
+    private string? SupplierId { get; set; }
+
+    [SupplyParameterFromQuery(Name = "groupId")]
+    private string? GroupId { get; set; }
+
+    private PurchaseReport? report;
+    private string? errorMessage;
+    private string UserName = string.Empty;
+
+    private string Form => QueryForm is "summary" or "analysis" ? QueryForm : "order";
+
+    private string FormTitle => Form switch
+    {
+        "summary" => "Сводная ведомость закупок",
+        "analysis" => "Анализ закупок",
+        _ => "Заказы поставщикам"
+    };
+
+    private string PeriodText =>
+        report?.PurchaseFrom is { } from && report.PurchaseTo is { } to
+            ? $"период закупки {from:dd.MM.yyyy} – {to:dd.MM.yyyy}"
+            : "текущие рекомендации";
+
+    private string OverpayShare =>
+        report is null || report.TotalAmount == 0 ? "0%" : (report.TotalOverpay / report.TotalAmount).ToString("0.#%", Ru);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (AuthState is not null)
+        {
+            UserName = (await AuthState).User.Identity?.Name ?? string.Empty;
+        }
+
+        try
+        {
+            report = await Api.GetPurchaseReportAsync(new PurchaseReportRequest
+            {
+                BranchId = Empty(BranchId),
+                SupplierId = Empty(SupplierId),
+                GroupId = Empty(GroupId),
+                IncludeUnassigned = true
+            });
+            errorMessage = null;
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = "Не удалось сформировать печатную форму: " + ex.Message;
+        }
+    }
+
+    private static string? Empty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
+    private string Href(string form)
+    {
+        var query = new List<string> { "form=" + form };
+
+        if (!string.IsNullOrWhiteSpace(BranchId)) query.Add("branchId=" + Uri.EscapeDataString(BranchId));
+        if (!string.IsNullOrWhiteSpace(SupplierId)) query.Add("supplierId=" + Uri.EscapeDataString(SupplierId));
+        if (!string.IsNullOrWhiteSpace(GroupId)) query.Add("groupId=" + Uri.EscapeDataString(GroupId));
+
+        return "print/purchases?" + string.Join('&', query);
+    }
+
+    private async Task PrintAsync() => await JS.InvokeVoidAsync("print");
+
+    private static string Num(decimal value) => value.ToString("#,##0.00", Ru);
+
+    private string Share(decimal amount) =>
+        report is null || report.TotalAmount == 0 ? "—" : (amount / report.TotalAmount).ToString("0.#%", Ru);
+
+    private static string Requisites(string inn, string kpp)
+    {
+        var parts = new List<string>();
+
+        if (!string.IsNullOrWhiteSpace(inn)) parts.Add("ИНН " + inn);
+        if (!string.IsNullOrWhiteSpace(kpp)) parts.Add("КПП " + kpp);
+
+        return parts.Count == 0 ? string.Empty : ", " + string.Join(", ", parts);
+    }
+
+    private static bool MultipleBranches(List<PurchaseReportLine> lines) =>
+        lines.Select(x => x.BranchId).Distinct().Count() > 1;
+
+    private string DeliveryText(List<PurchaseReportLine> lines)
+    {
+        var branchIds = lines.Select(x => x.BranchId).Distinct().ToList();
+        var addresses = report!.Branches
+            .Where(x => branchIds.Contains(x.BranchId))
+            .Select(x => string.IsNullOrWhiteSpace(x.Address) ? x.BranchName : $"{x.BranchName}, {x.Address}");
+        var days = lines.Where(x => x.DeliveryDays is not null).Select(x => x.DeliveryDays!.Value).DefaultIfEmpty().Max();
+
+        return string.Join("; ", addresses) + (days > 0 ? $". Срок поставки до {days} дн." : string.Empty);
+    }
+
+    // Номер заказа: дата и код поставщика, чтобы повторная печать давала тот же номер.
+    private string OrderNumber(string supplierId) =>
+        $"{report!.GeneratedAt.ToLocalTime():yyMMdd}-{supplierId.Replace("sup-", string.Empty).ToUpperInvariant()}";
+}

@@ -53,6 +53,33 @@
             <button class="nav-link nav-group text-start w-100 d-flex justify-content-between align-items-center"
                     type="button"
                     data-bs-toggle="collapse"
+                    data-bs-target="#purchaseMenu"
+                    aria-expanded="true"
+                    aria-controls="purchaseMenu">
+                <span>Закупки</span>
+                <span class="small">▾</span>
+            </button>
+
+            <div class="collapse show"
+                 id="purchaseMenu">
+                <ul class="nav flex-column nav-sub">
+                    <li class="nav-item">
+                        <NavLink class="nav-link" href="suppliers" Match="NavLinkMatch.All">Поставщики</NavLink>
+                    </li>
+                    <li class="nav-item">
+                        <NavLink class="nav-link" href="supplier-prices" Match="NavLinkMatch.All">Цены поставщиков</NavLink>
+                    </li>
+                    <li class="nav-item">
+                        <NavLink class="nav-link" href="purchase-forms" Match="NavLinkMatch.All">Печатные формы</NavLink>
+                    </li>
+                </ul>
+            </div>
+        </li>
+
+        <li class="nav-item">
+            <button class="nav-link nav-group text-start w-100 d-flex justify-content-between align-items-center"
+                    type="button"
+                    data-bs-toggle="collapse"
                     data-bs-target="#reportsMenu"
                     aria-expanded="true"
                     aria-controls="reportsMenu">

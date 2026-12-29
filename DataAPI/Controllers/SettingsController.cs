@@ -123,6 +123,29 @@ public class SettingsController : ControllerBase
         {
             throw new ArgumentException("Границы XYZ: 0 < X < Y.");
         }
+
+        var suppliers = settings.Suppliers ??= new SupplierSelectionSettings();
+
+        if (!Models.SupplierAlgorithms.IsValid(suppliers.Algorithm))
+        {
+            throw new ArgumentException("Некорректный алгоритм подбора поставщиков.");
+        }
+
+        if (suppliers.PriceTolerancePercent < 0 || suppliers.PriceTolerancePercent > 100)
+        {
+            throw new ArgumentException("Допуск по цене должен быть от 0 до 100 %.");
+        }
+
+        if (suppliers.PriceWeight < 0 || suppliers.DeliveryWeight < 0 || suppliers.PriorityWeight < 0
+            || suppliers.PriceWeight + suppliers.DeliveryWeight + suppliers.PriorityWeight <= 0)
+        {
+            throw new ArgumentException("Веса взвешенной оценки не могут быть отрицательными, и хотя бы один должен быть больше нуля.");
+        }
+
+        if (suppliers.PriceMaxAgeDays < 0 || suppliers.PriceMaxAgeDays > 3660)
+        {
+            throw new ArgumentException("Срок актуальности цен — от 0 до 3660 дней.");
+        }
     }
 
     private void ValidateImportSettings(ImportSettings settings)

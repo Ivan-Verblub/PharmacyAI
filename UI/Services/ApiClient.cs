@@ -62,7 +62,7 @@ public class ApiClient
 
     public async Task<T?> GetById<T>(string endpoint, string id)
     {
-        return await _http.GetFromJsonAsync<T>($"{endpoint}/{id}");
+        return await _http.GetFromJsonAsync<T>($"{endpoint}/{Uri.EscapeDataString(id)}");
     }
 
     public async Task Create<T>(string endpoint, T item)
@@ -73,13 +73,13 @@ public class ApiClient
 
     public async Task Update<T>(string endpoint, string id, T item)
     {
-        var response = await _http.PutAsJsonAsync($"{endpoint}/{id}", item);
+        var response = await _http.PutAsJsonAsync($"{endpoint}/{Uri.EscapeDataString(id)}", item);
         await EnsureSuccessAsync(response);
     }
 
     public async Task Delete(string endpoint, string id)
     {
-        var response = await _http.DeleteAsync($"{endpoint}/{id}");
+        var response = await _http.DeleteAsync($"{endpoint}/{Uri.EscapeDataString(id)}");
         await EnsureSuccessAsync(response);
     }
 
@@ -282,5 +282,91 @@ public class ApiClient
     {
         var response = await _http.PutAsJsonAsync("api/reports/anomalies/mark", request);
         await EnsureSuccessAsync(response);
+    }
+
+    // ---------- Поставщики ----------
+
+    public async Task<List<SupplierSummary>> GetSupplierSummaryAsync()
+    {
+        return await _http.GetFromJsonAsync<List<SupplierSummary>>("api/suppliers/summary") ?? [];
+    }
+
+    /// <summary>Предложения поставщиков по рекомендации с отметкой текущего выбора.</summary>
+    public async Task<SupplierOffersResponse> GetRecommendationOffersAsync(string recommendationId)
+    {
+        var response = await _http.GetAsync($"api/recommendations/{Uri.EscapeDataString(recommendationId)}/offers");
+        await EnsureSuccessAsync(response);
+
+        return await response.Content.ReadFromJsonAsync<SupplierOffersResponse>() ?? new SupplierOffersResponse();
+    }
+
+    /// <summary>Сравнение предложений по товару для филиала и количества.</summary>
+    public async Task<SupplierOffersResponse> GetProductOffersAsync(string productId, string? branchId, int quantity)
+    {
+        var url = $"api/supplierprices/offers?productId={Uri.EscapeDataString(productId)}&quantity={quantity}";
+
+        if (!string.IsNullOrWhiteSpace(branchId))
+        {
+            url += $"&branchId={Uri.EscapeDataString(branchId)}";
+        }
+
+        var response = await _http.GetAsync(url);
+        await EnsureSuccessAsync(response);
+
+        return await response.Content.ReadFromJsonAsync<SupplierOffersResponse>() ?? new SupplierOffersResponse();
+    }
+
+    public async Task<SupplierAssignResult> AssignSupplierAsync(SupplierAssignRequest request)
+    {
+        var response = await _http.PutAsJsonAsync("api/recommendations/suppliers", request);
+        await EnsureSuccessAsync(response);
+
+        return await response.Content.ReadFromJsonAsync<SupplierAssignResult>() ?? new SupplierAssignResult();
+    }
+
+    public async Task<SupplierAssignResult> ReselectSuppliersAsync(SupplierReselectRequest request)
+    {
+        var response = await _http.PostAsJsonAsync("api/recommendations/suppliers/reselect", request);
+        await EnsureSuccessAsync(response);
+
+        return await response.Content.ReadFromJsonAsync<SupplierAssignResult>() ?? new SupplierAssignResult();
+    }
+
+    public async Task<List<ProductSupplier>> GetSupplierPinsAsync(string? productId = null, string? supplierId = null)
+    {
+        var query = new List<string>();
+
+        if (!string.IsNullOrWhiteSpace(productId))
+        {
+            query.Add($"productId={Uri.EscapeDataString(productId)}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(supplierId))
+        {
+            query.Add($"supplierId={Uri.EscapeDataString(supplierId)}");
+        }
+
+        var url = "api/supplierprices/pins" + (query.Count > 0 ? "?" + string.Join('&', query) : string.Empty);
+        return await _http.GetFromJsonAsync<List<ProductSupplier>>(url) ?? [];
+    }
+
+    public async Task SetSupplierPinAsync(ProductSupplier pin)
+    {
+        var response = await _http.PutAsJsonAsync("api/supplierprices/pins", pin);
+        await EnsureSuccessAsync(response);
+    }
+
+    public async Task DeleteSupplierPinAsync(string id)
+    {
+        var response = await _http.DeleteAsync($"api/supplierprices/pins/{Uri.EscapeDataString(id)}");
+        await EnsureSuccessAsync(response);
+    }
+
+    public async Task<PurchaseReport> GetPurchaseReportAsync(PurchaseReportRequest request)
+    {
+        var response = await _http.PostAsJsonAsync("api/reports/purchases", request);
+        await EnsureSuccessAsync(response);
+
+        return await response.Content.ReadFromJsonAsync<PurchaseReport>() ?? new PurchaseReport();
     }
 }

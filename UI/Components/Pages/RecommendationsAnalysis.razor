@@ -11,7 +11,7 @@
 
 <PageHint Summary="запустите расчёт закупок и просмотрите результат по филиалам и товарам.">
     <li>В блоке «Параметры анализа» выберите филиалы, период истории продаж, период закупки и при необходимости группы и категории товаров, затем нажмите «Анализировать». При выборе групп или категорий пересчитываются только их товары.</li>
-    <li>В таблице «Закупки в разрезе филиалов» видно число позиций и количество к закупке. «Показать» отбирает рекомендации филиала.</li>
+    <li>В таблице «Закупки в разрезе филиалов» видно число позиций и количество к закупке. «Показать» отбирает рекомендации филиала. Сумма считается по ценам поставщиков, подобранных алгоритмом из настроек.</li>
     <li>Ниже можно отфильтровать рекомендации по товару, филиалу и группе. «Формула» показывает, как получено количество.</li>
     <li>Запуск анализа доступен менеджерам и администраторам. Наблюдатель видит данные без права изменения.</li>
 </PageHint>
@@ -243,6 +243,8 @@
                             <th class="text-end">Расчётная потребность</th>
                             <th class="text-end">К закупке</th>
                             <th class="text-end">По обязательному минимуму</th>
+                            <th class="text-end">Сумма у поставщиков, ₽</th>
+                            <th class="text-end">Без поставщика</th>
                             <th></th>
                         </tr>
                     </thead>
@@ -255,6 +257,8 @@
                                 <td class="text-end">@row.CalculatedQuantity</td>
                                 <td class="text-end fw-medium">@row.TotalQuantity</td>
                                 <td class="text-end">@row.MinAppliedPositions</td>
+                                <td class="text-end text-nowrap">@row.Amount.ToString("#,##0.00", System.Globalization.CultureInfo.GetCultureInfo("ru-RU"))</td>
+                                <td class="text-end @(row.WithoutSupplier > 0 ? "text-warning fw-medium" : "")">@row.WithoutSupplier</td>
                                 <td class="text-end">
                                     <button class="btn btn-link btn-sm p-0"
                                             @onclick="() => OnBranchSelectedAsync(row.BranchId)">
@@ -271,13 +275,16 @@
                             <th class="text-end">@branchSummary.Sum(x => x.CalculatedQuantity)</th>
                             <th class="text-end">@branchSummary.Sum(x => x.TotalQuantity)</th>
                             <th class="text-end">@branchSummary.Sum(x => x.MinAppliedPositions)</th>
+                            <th class="text-end text-nowrap">@branchSummary.Sum(x => x.Amount).ToString("#,##0.00", System.Globalization.CultureInfo.GetCultureInfo("ru-RU"))</th>
+                            <th class="text-end">@branchSummary.Sum(x => x.WithoutSupplier)</th>
                             <th></th>
                         </tr>
                     </tfoot>
                 </table>
             </div>
             <div class="small text-muted px-3 py-2">
-                Количества суммируются в базовых единицах товаров.
+                Количества суммируются в базовых единицах товаров. Сумма считается по ценам выбранных поставщиков;
+                заказы и анализ закупок — на странице <a href="purchase-forms">«Печатные формы»</a>.
             </div>
         }
     </div>

@@ -10,6 +10,8 @@ namespace DataAPI.Common
         public const string Units = "units";
         public const string ProductGroups = "product-groups";
         public const string ProductCategories = "product-categories";
+        public const string Suppliers = "suppliers";
+        public const string SupplierPrices = "supplier-prices";
 
         public static string All(string entity) => $"{entity}:all";
 

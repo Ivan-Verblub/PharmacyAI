@@ -153,7 +153,28 @@ public class OrganizationSettingsStore
 
         var settings = JsonSerializer.Deserialize<IntegrationSettings>(json, SettingsJson.Options) ?? SettingsJson.Clone(_defaults);
         LegacyImportSettings.Upgrade(json, settings);
+        UpgradeSupplierSections(json, settings);
         return settings;
+    }
+
+    /// <summary>
+    /// Настройки, сохранённые до появления поставщиков, не содержат секции suppliers:
+    /// разделы импорта поставщиков и цен включаются для них автоматически.
+    /// </summary>
+    private static void UpgradeSupplierSections(string json, IntegrationSettings settings)
+    {
+        if (JsonNode.Parse(json) is JsonObject root && root.ContainsKey("suppliers"))
+        {
+            return;
+        }
+
+        foreach (var section in new[] { DataAPI.Services.Import.ImportSections.Suppliers, DataAPI.Services.Import.ImportSections.SupplierPrices })
+        {
+            if (!settings.Import.Sections.Contains(section, StringComparer.OrdinalIgnoreCase))
+            {
+                settings.Import.Sections.Add(section);
+            }
+        }
     }
 
     public async Task SaveAsync(IntegrationSettings settings, CancellationToken cancellationToken = default)

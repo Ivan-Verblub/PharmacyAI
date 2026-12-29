@@ -21,6 +21,15 @@
     <Product Id="p-paracetamol" Name="Парацетамол 500 мг №20" DeliveryDays="3" StorageLife="1095" UnitId="unit-pcs" PurchaseUnitId="unit-pack" PurchaseUnitRatio="10" MinPurchaseQuantity="5" GroupId="g-analg" CategoryId="c-otc" Price="45.9" />
     <Product Id="p-vitc" Name="Витамин C 500 мг №30" DeliveryDays="5" StorageLife="730" UnitId="unit-pcs" PurchaseUnitRatio="1" MinPurchaseQuantity="0" GroupId="g-vit" CategoryId="c-otc" Price="129.0" />
   </Products>
+  <Suppliers>
+    <Supplier Id="sup-protek" Code="P01" Name="ЗАО «Протек»" Inn="7724053916" Kpp="772401001" Priority="1" DeliveryDays="2" MinOrderAmount="5000" Phone="+7 (495) 737-35-00" Email="order@protek.ru" Address="г. Москва" Comment="" IsActive="true" />
+    <Supplier Id="sup-puls" Code="P02" Name="ООО «Фармкомпания Пульс»" Inn="5047045359" Kpp="504701001" Priority="0" DeliveryDays="4" MinOrderAmount="0" Phone="" Email="zakaz@pulse.ru" Address="" Comment="" IsActive="true" />
+  </Suppliers>
+  <SupplierPrices mode="Full">
+    <SupplierPrice SupplierId="sup-protek" ProductId="p-paracetamol" SupplierProductCode="100245" Price="41.5" MinQuantity="10" Multiplicity="10" Available="500" ValidFrom="2026-12-01" ValidTo="2027-01-31" />
+    <SupplierPrice SupplierId="sup-puls" ProductId="p-paracetamol" SupplierProductCode="PA-500" Price="39.9" MinQuantity="0" Multiplicity="1" DeliveryDays="5" ValidFrom="2026-12-15" />
+    <SupplierPrice SupplierId="sup-puls" ProductId="p-vitc" SupplierProductCode="VC-500" Price="118.0" MinQuantity="0" Multiplicity="1" Available="120" />
+  </SupplierPrices>
   <Stocks>
     <Stock Id="s-1" ProductId="p-paracetamol" BranchId="branch-main" Quantity="42" Reserve="2" Transit="10" />
     <Stock Id="s-2" ProductId="p-vitc" BranchId="branch-north" Quantity="15" Reserve="0" Transit="0" />
