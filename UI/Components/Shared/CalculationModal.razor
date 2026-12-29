@@ -60,18 +60,20 @@
                 </div>
 
                 <h6 class="mt-3">Исходные данные</h6>
-                <table class="table table-sm calc-inputs">
-                    <tbody>
-                        @foreach (var input in calc.Inputs)
-                        {
-                            <tr>
-                                <td class="text-muted">@input.Title</td>
-                                <td class="calc-symbol">@input.Symbol</td>
-                                <td class="fw-semibold">@input.Value</td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
+                <div class="table-responsive">
+                    <table class="table table-sm calc-inputs">
+                        <tbody>
+                            @foreach (var input in calc.Inputs)
+                            {
+                                <tr>
+                                    <td class="text-muted">@input.Title</td>
+                                    <td class="calc-symbol">@input.Symbol</td>
+                                    <td class="fw-semibold">@input.Value</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
 
                 <h6 class="mt-3">Шаги расчёта</h6>
                 <ol class="calc-steps">
@@ -108,27 +110,29 @@
                 @if (calc.Anomalies.Count > 0)
                 {
                     <h6 class="mt-3">Исключённые аномальные продажи</h6>
-                    <table class="table table-sm">
-                        <thead>
-                            <tr>
-                                <th>Дата</th>
-                                <th class="text-end">Продано</th>
-                                <th class="text-end">Учтено</th>
-                                <th>Основание</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @foreach (var anomaly in calc.Anomalies)
-                            {
+                    <div class="table-responsive">
+                        <table class="table table-sm">
+                            <thead>
                                 <tr>
-                                    <td>@anomaly.Date.ToString("dd.MM.yyyy")</td>
-                                    <td class="text-end">@anomaly.Quantity</td>
-                                    <td class="text-end">@anomaly.Replacement</td>
-                                    <td>@(anomaly.Manual ? "отмечено вручную" : "выявлено автоматически")</td>
+                                    <th>Дата</th>
+                                    <th class="text-end">Продано</th>
+                                    <th class="text-end">Учтено</th>
+                                    <th>Основание</th>
                                 </tr>
-                            }
-                        </tbody>
-                    </table>
+                            </thead>
+                            <tbody>
+                                @foreach (var anomaly in calc.Anomalies)
+                                {
+                                    <tr>
+                                        <td>@anomaly.Date.ToString("dd.MM.yyyy")</td>
+                                        <td class="text-end">@anomaly.Quantity</td>
+                                        <td class="text-end">@anomaly.Replacement</td>
+                                        <td>@(anomaly.Manual ? "отмечено вручную" : "выявлено автоматически")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
                 }
 
                 @if (calc.Notes.Count > 0)

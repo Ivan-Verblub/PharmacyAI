@@ -46,82 +46,84 @@
 <div class="card mb-4">
     <div class="card-header fw-semibold">2. Рекомендация по закупке</div>
     <div class="card-body">
-        <table class="table table-sm methodology-table">
-            <thead>
-                <tr>
-                    <th>Шаг</th>
-                    <th>Формула</th>
-                    <th>Пояснение</th>
-                </tr>
-            </thead>
-            <tbody>
-                <tr>
-                    <td>Средний дневной спрос</td>
-                    <td class="calc-formula-inline">d̄ = ΣD′ / N</td>
-                    <td>N — дней в периоде анализа (по умолчанию @s.Analysis.HistoryDays), включая дни без продаж.</td>
-                </tr>
-                <tr>
-                    <td>Разброс спроса</td>
-                    <td class="calc-formula-inline">σ = √(Σ(D′ᵢ − d̄)² / (N − 1))</td>
-                    <td>Стандартное отклонение дневных продаж.</td>
-                </tr>
-                <tr>
-                    <td>Тренд</td>
-                    <td class="calc-formula-inline">b = Σ(xᵢ − x̄)(D′ᵢ − d̄) / Σ(xᵢ − x̄)²</td>
-                    <td>Наклон линейной регрессии, шт./день за день; вклад тренда ограничивается.</td>
-                </tr>
-                <tr>
-                    <td>Сезонность</td>
-                    <td class="calc-formula-inline">Kдн = d̄(день недели) / d̄;  Kмес = d̄(месяц) / d̄;  0,25 ≤ K ≤ 3</td>
-                    <td>Недельный и годовой профиль спроса. Пиковый коэффициент Kпик учитывается только в страховом запасе.</td>
-                </tr>
-                <tr>
-                    <td>Прогноз до начала закупки</td>
-                    <td class="calc-formula-inline">F₀ = Σₜ max(0; d̄ + b × t) × Kдн(t) × Kмес(t)</td>
-                    <td>t — дни от сегодня до начала периода закупки.</td>
-                </tr>
-                <tr>
-                    <td>Прогноз на период закупки</td>
-                    <td class="calc-formula-inline">F = Σₜ max(0; d̄ + b × t) × Kдн(t) × Kмес(t);  f = F / H</td>
-                    <td>t — дни периода закупки, H — его длительность.</td>
-                </tr>
-                <tr>
-                    <td>Доступный запас</td>
-                    <td class="calc-formula-inline">S = Q − R + T;  S₀ = max(0; S − F₀)</td>
-                    <td>Q — остаток, R — резерв, T — в пути; S₀ — ожидаемый остаток к началу закупки.</td>
-                </tr>
-                <tr>
-                    <td>Страховой запас</td>
-                    <td class="calc-formula-inline">SS = ⌈Z × σ × Kпик × √max(1; L)⌉</td>
-                    <td>Z — уровень сервиса (@Num(s.Analysis.ServiceLevelZ)), L — срок доставки, дней.</td>
-                </tr>
-                <tr>
-                    <td>Точка заказа (справочно)</td>
-                    <td class="calc-formula-inline">ROP = ⌈f × L⌉ + SS</td>
-                    <td>Остаток, при котором пора делать заказ.</td>
-                </tr>
-                <tr>
-                    <td>Потребность</td>
-                    <td class="calc-formula-inline">Qп = max(0; F + SS − S₀)</td>
-                    <td>Сколько нужно докупить, чтобы покрыть прогноз и страховой запас.</td>
-                </tr>
-                <tr>
-                    <td>Срок годности</td>
-                    <td class="calc-formula-inline">Qг = max(0; ⌈f × Tг⌉ − S₀);  Q = min(Qп; Qг)</td>
-                    <td>Не закупать больше, чем будет продано за срок хранения Tг.</td>
-                </tr>
-                <tr>
-                    <td>Обязательный минимум</td>
-                    <td class="calc-formula-inline">Q = max(Q; Qmin)</td>
-                    <td>Минимальная закупка из карточки товара — безусловно.</td>
-                </tr>
-                <tr>
-                    <td>Кратность упаковки</td>
-                    <td class="calc-formula-inline">Q = ⌈Q / k⌉ × k</td>
-                    <td>k — базовых единиц в единице закупки.</td>
-                </tr>
-            </tbody>
-        </table>
+        <div class="table-responsive">
+            <table class="table table-sm methodology-table">
+                <thead>
+                    <tr>
+                        <th>Шаг</th>
+                        <th>Формула</th>
+                        <th>Пояснение</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>Средний дневной спрос</td>
+                        <td class="calc-formula-inline">d̄ = ΣD′ / N</td>
+                        <td>N — дней в периоде анализа (по умолчанию @s.Analysis.HistoryDays), включая дни без продаж.</td>
+                    </tr>
+                    <tr>
+                        <td>Разброс спроса</td>
+                        <td class="calc-formula-inline">σ = √(Σ(D′ᵢ − d̄)² / (N − 1))</td>
+                        <td>Стандартное отклонение дневных продаж.</td>
+                    </tr>
+                    <tr>
+                        <td>Тренд</td>
+                        <td class="calc-formula-inline">b = Σ(xᵢ − x̄)(D′ᵢ − d̄) / Σ(xᵢ − x̄)²</td>
+                        <td>Наклон линейной регрессии, шт./день за день; вклад тренда ограничивается.</td>
+                    </tr>
+                    <tr>
+                        <td>Сезонность</td>
+                        <td class="calc-formula-inline">Kдн = d̄(день недели) / d̄;  Kмес = d̄(месяц) / d̄;  0,25 ≤ K ≤ 3</td>
+                        <td>Недельный и годовой профиль спроса. Пиковый коэффициент Kпик учитывается только в страховом запасе.</td>
+                    </tr>
+                    <tr>
+                        <td>Прогноз до начала закупки</td>
+                        <td class="calc-formula-inline">F₀ = Σₜ max(0; d̄ + b × t) × Kдн(t) × Kмес(t)</td>
+                        <td>t — дни от сегодня до начала периода закупки.</td>
+                    </tr>
+                    <tr>
+                        <td>Прогноз на период закупки</td>
+                        <td class="calc-formula-inline">F = Σₜ max(0; d̄ + b × t) × Kдн(t) × Kмес(t);  f = F / H</td>
+                        <td>t — дни периода закупки, H — его длительность.</td>
+                    </tr>
+                    <tr>
+                        <td>Доступный запас</td>
+                        <td class="calc-formula-inline">S = Q − R + T;  S₀ = max(0; S − F₀)</td>
+                        <td>Q — остаток, R — резерв, T — в пути; S₀ — ожидаемый остаток к началу закупки.</td>
+                    </tr>
+                    <tr>
+                        <td>Страховой запас</td>
+                        <td class="calc-formula-inline">SS = ⌈Z × σ × Kпик × √max(1; L)⌉</td>
+                        <td>Z — уровень сервиса (@Num(s.Analysis.ServiceLevelZ)), L — срок доставки, дней.</td>
+                    </tr>
+                    <tr>
+                        <td>Точка заказа (справочно)</td>
+                        <td class="calc-formula-inline">ROP = ⌈f × L⌉ + SS</td>
+                        <td>Остаток, при котором пора делать заказ.</td>
+                    </tr>
+                    <tr>
+                        <td>Потребность</td>
+                        <td class="calc-formula-inline">Qп = max(0; F + SS − S₀)</td>
+                        <td>Сколько нужно докупить, чтобы покрыть прогноз и страховой запас.</td>
+                    </tr>
+                    <tr>
+                        <td>Срок годности</td>
+                        <td class="calc-formula-inline">Qг = max(0; ⌈f × Tг⌉ − S₀);  Q = min(Qп; Qг)</td>
+                        <td>Не закупать больше, чем будет продано за срок хранения Tг.</td>
+                    </tr>
+                    <tr>
+                        <td>Обязательный минимум</td>
+                        <td class="calc-formula-inline">Q = max(Q; Qmin)</td>
+                        <td>Минимальная закупка из карточки товара — безусловно.</td>
+                    </tr>
+                    <tr>
+                        <td>Кратность упаковки</td>
+                        <td class="calc-formula-inline">Q = ⌈Q / k⌉ × k</td>
+                        <td>k — базовых единиц в единице закупки.</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
         <ul class="small mb-0">
             <li>Если ИИ-модель доступна, она получает все промежуточные значения (включая число аномальных дней) и может скорректировать
                 итог с обоснованием; такая корректировка показывается отдельным шагом расчёта.</li>

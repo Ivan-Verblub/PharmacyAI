@@ -1,0 +1,461 @@
+/* =========================================================
+   Адаптивная вёрстка: планшеты и телефоны.
+   До 992 px боковое меню становится выдвижной панелью с кнопкой
+   в верхней строке (wwwroot/layout.js); до 768 px таблицы справочников
+   показываются карточками; до 576 px — компактные отступы и формы
+   во всю ширину. Файл одинаков в UI и админ-панели.
+   ========================================================= */
+
+/* Верхняя строка и элементы выдвижного меню скрыты на компьютере */
+.mobile-topbar,
+.nav-backdrop,
+.nav-close-btn {
+    display: none;
+}
+
+/* Таблицы не сжимаются в нечитаемые колонки, а прокручиваются */
+.table-responsive {
+    -webkit-overflow-scrolling: touch;
+}
+
+.pagination {
+    flex-wrap: wrap;
+}
+
+/* ---------- Планшеты и телефоны: до 992 px ---------- */
+
+@media (max-width: 991.98px) {
+    .mobile-topbar {
+        position: sticky;
+        top: 0;
+        z-index: 1030;
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        height: 3.25rem;
+        padding: 0 0.75rem;
+        padding-left: max(0.75rem, env(safe-area-inset-left));
+        padding-right: max(0.75rem, env(safe-area-inset-right));
+        color: #fff;
+        background: linear-gradient(100deg, var(--brand-dark) 0%, var(--brand) 100%);
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+    }
+
+    html[data-bs-theme="dark"] .mobile-topbar {
+        background: linear-gradient(100deg, #10243B 0%, #1D3F66 100%);
+        border-bottom: 1px solid #1E2633;
+    }
+
+    .mobile-topbar-brand {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        min-width: 0;
+        color: #fff;
+        text-decoration: none;
+    }
+
+    .mobile-topbar-brand:hover {
+        color: #fff;
+    }
+
+    .mobile-topbar-brand span {
+        overflow: hidden;
+        font-size: 0.75rem;
+        font-weight: 500;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: var(--brand-light);
+    }
+
+    .mobile-menu-btn {
+        flex: 0 0 auto;
+        display: inline-flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 4px;
+        width: 2.5rem;
+        height: 2.5rem;
+        padding: 0 0.6rem;
+        border: 0;
+        border-radius: 0.375rem;
+        background: rgba(255, 255, 255, 0.10);
+    }
+
+    .mobile-menu-btn span {
+        display: block;
+        height: 2px;
+        border-radius: 1px;
+        background: #fff;
+    }
+
+    .mobile-menu-btn:focus-visible,
+    .nav-close-btn:focus-visible {
+        outline: 2px solid var(--brand-light);
+        outline-offset: 2px;
+    }
+
+    .app-shell {
+        min-height: calc(100vh - 3.25rem);
+    }
+
+    /* Боковое меню — выдвижная панель слева */
+    .brand-sidebar {
+        position: fixed;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 1050;
+        width: min(300px, 86vw);
+        min-width: 0;
+        max-width: none;
+        height: 100%;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding-top: max(1rem, env(safe-area-inset-top)) !important;
+        padding-bottom: max(1rem, env(safe-area-inset-bottom)) !important;
+        transform: translateX(-102%);
+        transition: transform 0.22s ease;
+        visibility: hidden;
+    }
+
+    html.nav-open .brand-sidebar {
+        transform: none;
+        visibility: visible;
+        box-shadow: 0.5rem 0 2rem rgba(0, 0, 0, 0.35);
+    }
+
+    .brand-sidebar .nav-link {
+        padding-top: 0.6rem;
+        padding-bottom: 0.6rem;
+    }
+
+    .brand-sidebar .nav-sub .nav-link {
+        padding-top: 0.5rem;
+        padding-bottom: 0.5rem;
+    }
+
+    .nav-close-btn {
+        position: absolute;
+        top: max(0.6rem, env(safe-area-inset-top));
+        right: 0.6rem;
+        z-index: 2;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 2.25rem;
+        height: 2.25rem;
+        border: 0;
+        border-radius: 0.375rem;
+        font-size: 1.5rem;
+        line-height: 1;
+        color: #fff;
+        background: rgba(255, 255, 255, 0.10);
+    }
+
+    .nav-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 1045;
+        display: block;
+        background: rgba(10, 14, 20, 0.5);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.22s ease;
+    }
+
+    html.nav-open .nav-backdrop {
+        opacity: 1;
+        pointer-events: auto;
+    }
+
+    html.nav-open,
+    html.nav-open body {
+        overflow: hidden;
+    }
+
+    .app-main {
+        width: 100%;
+        padding: 1.25rem 1.25rem 2rem;
+    }
+
+    .theme-switch button {
+        padding: 0.45rem 0.4rem;
+        font-size: 0.8rem;
+    }
+}
+
+@media (max-width: 991.98px) and (prefers-reduced-motion: reduce) {
+    .brand-sidebar,
+    .nav-backdrop {
+        transition: none;
+    }
+}
+
+/* ---------- Телефоны в альбомной ориентации и узкие планшеты: до 768 px ---------- */
+
+@media (max-width: 767.98px) {
+    h1, .h1 {
+        font-size: 1.35rem;
+        letter-spacing: 0.05em;
+        margin-bottom: 1rem;
+        overflow-wrap: anywhere;
+    }
+
+    h2, .h2 { font-size: 1.2rem; }
+    h3, .h3 { font-size: 1.1rem; }
+
+    .card-header {
+        padding: 0.7rem 1rem;
+    }
+
+    /* Панель инструментов: поиск, фильтры и кнопки — по строке на элемент */
+    .toolbar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.6rem;
+    }
+
+    .toolbar > * {
+        width: 100%;
+    }
+
+    .toolbar .w-auto {
+        width: 100% !important;
+    }
+
+    .toolbar > .d-flex {
+        flex-direction: column;
+        align-items: stretch !important;
+    }
+
+    .toolbar [style*="min-width"] {
+        min-width: 0 !important;
+        width: 100%;
+    }
+
+    .toolbar .btn {
+        width: 100%;
+    }
+
+    /* Таблицы справочников (EntityTable) — карточками: «Поле: значение» */
+    .entity-table-header {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem;
+        padding: 0.5rem;
+        margin: 0;
+    }
+
+    .entity-table-header > .entity-cell {
+        flex: 0 0 auto;
+        width: auto;
+        max-width: 100%;
+        padding: 0.25rem 0.6rem;
+        border: 1px solid var(--brand-line);
+        border-radius: 1rem;
+        font-size: 0.75rem;
+        background: var(--app-surface);
+    }
+
+    .entity-table-header > .entity-cell:empty {
+        display: none;
+    }
+
+    .entity-table-header::before {
+        content: "Сортировка:";
+        flex: 0 0 100%;
+        font-size: 0.72rem;
+        color: var(--app-muted);
+    }
+
+    .entity-table-row {
+        padding: 0.45rem 0.25rem;
+    }
+
+    .entity-table-row > .entity-cell {
+        display: flex;
+        gap: 0.75rem;
+        padding: 0.2rem 0.6rem;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .entity-table-row > .entity-cell::before {
+        content: attr(data-label);
+        flex: 0 0 38%;
+        max-width: 38%;
+        font-size: 0.78rem;
+        line-height: 1.6;
+        color: var(--app-muted);
+    }
+
+    .entity-table-row > .entity-cell[data-label=""]::before {
+        display: none;
+    }
+
+    .entity-table-row > .entity-cell:first-child {
+        font-weight: 500;
+    }
+
+    /* Матрица ABC/XYZ и график */
+    .abc-cell-count { font-size: 1.15rem; }
+    .abc-cell-share,
+    .abc-cell-key { font-size: 0.7rem; }
+    .abc-matrix th, .abc-matrix td { padding: 0.4rem 0.3rem; }
+
+    .anomaly-chart { height: 180px; }
+
+    .calc-result {
+        flex-wrap: wrap;
+        gap: 1rem 2rem;
+    }
+
+    /* Подсказка «Как пользоваться»: ссылка «подробнее» — отдельной строкой справа */
+    .page-hint > summary {
+        flex-wrap: wrap;
+    }
+
+    .page-hint > summary::after {
+        flex: 1 0 100%;
+        text-align: right;
+        padding-left: 0;
+    }
+
+    .page-hint-steps {
+        padding-left: 1.2rem;
+    }
+
+    /* Пагинация компактнее */
+    .pagination {
+        --bs-pagination-padding-x: 0.6rem;
+        --bs-pagination-padding-y: 0.35rem;
+        --bs-pagination-font-size: 0.875rem;
+        justify-content: center;
+        gap: 0.15rem 0;
+    }
+
+    /* Нижние панели карточек: кнопки переносятся */
+    .card-footer {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+    }
+
+    .stat-card .stat-value {
+        font-size: 1.5rem;
+    }
+
+    .audit-message {
+        max-width: 22rem;
+    }
+
+    .user-agent {
+        max-width: 10rem;
+    }
+}
+
+/* ---------- Телефоны: до 576 px ---------- */
+
+@media (max-width: 575.98px) {
+    .app-main {
+        padding: 1rem 0.75rem 1.5rem;
+        padding-left: max(0.75rem, env(safe-area-inset-left));
+        padding-right: max(0.75rem, env(safe-area-inset-right));
+    }
+
+    .card-body {
+        padding: 0.85rem;
+    }
+
+    .card-header {
+        padding: 0.65rem 0.85rem;
+        font-size: 0.78rem;
+    }
+
+    /* Заголовок карточки с действиями — в две строки */
+    .card-header.d-flex {
+        flex-wrap: wrap;
+        gap: 0.35rem;
+    }
+
+    /* Поля ввода 16 px: iOS не увеличивает страницу при фокусе */
+    .form-control,
+    .form-select,
+    .input-group-text {
+        font-size: 1rem;
+    }
+
+    .btn {
+        padding-top: 0.45rem;
+        padding-bottom: 0.45rem;
+    }
+
+    .btn-sm {
+        padding-top: 0.3rem;
+        padding-bottom: 0.3rem;
+    }
+
+    /* Окна — во весь экран, кнопки снизу во всю ширину */
+    .modal-dialog {
+        max-width: none;
+        min-height: 100%;
+        margin: 0;
+    }
+
+    .modal-content {
+        min-height: 100vh;
+        min-height: 100dvh;
+        border: 0;
+        border-radius: 0;
+    }
+
+    .modal-dialog-scrollable .modal-content {
+        max-height: 100dvh;
+    }
+
+    .modal-footer {
+        flex-wrap: wrap;
+        padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+    }
+
+    .modal-footer > * {
+        flex: 1 1 auto;
+        margin: 0.25rem;
+    }
+
+    .period-switch .btn {
+        flex: 1 1 auto;
+    }
+
+    .table > :not(caption) > * > * {
+        padding: 0.45rem 0.5rem;
+    }
+
+    .stat-card .stat-value {
+        font-size: 1.35rem;
+    }
+
+    .stat-card .card-body {
+        padding: 0.75rem;
+    }
+
+    .stat-card .stat-label,
+    .stat-card .stat-sub {
+        overflow-wrap: anywhere;
+    }
+
+    /* Вход */
+    .login-shell {
+        align-items: flex-start;
+        padding: 1rem 0.75rem;
+        padding-top: max(1.5rem, env(safe-area-inset-top));
+    }
+
+    .login-body {
+        padding: 1.25rem;
+    }
+}

@@ -40,6 +40,7 @@
             @foreach (var column in Columns)
             {
                 <div class="@GetColumnClass(column) entity-cell"
+                     data-label="@column.Header"
                      style="@GetCellStyle(column)">
                     @column.CellTemplate(item)
                 </div>

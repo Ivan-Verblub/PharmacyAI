@@ -234,46 +234,48 @@
         }
         else
         {
-            <table class="table table-brand mb-0">
-                <thead>
-                    <tr>
-                        <th>Филиал</th>
-                        <th class="text-end">Позиций</th>
-                        <th class="text-end">Расчётная потребность</th>
-                        <th class="text-end">К закупке</th>
-                        <th class="text-end">По обязательному минимуму</th>
-                        <th></th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @foreach (var row in branchSummary)
-                    {
-                        <tr class="@(row.BranchId == selectedBranchId ? "table-active" : string.Empty)">
-                            <td>@row.BranchName</td>
-                            <td class="text-end">@row.Positions</td>
-                            <td class="text-end">@row.CalculatedQuantity</td>
-                            <td class="text-end fw-medium">@row.TotalQuantity</td>
-                            <td class="text-end">@row.MinAppliedPositions</td>
-                            <td class="text-end">
-                                <button class="btn btn-link btn-sm p-0"
-                                        @onclick="() => OnBranchSelectedAsync(row.BranchId)">
-                                    Показать
-                                </button>
-                            </td>
+            <div class="table-responsive">
+                <table class="table table-brand mb-0">
+                    <thead>
+                        <tr>
+                            <th>Филиал</th>
+                            <th class="text-end">Позиций</th>
+                            <th class="text-end">Расчётная потребность</th>
+                            <th class="text-end">К закупке</th>
+                            <th class="text-end">По обязательному минимуму</th>
+                            <th></th>
                         </tr>
-                    }
-                </tbody>
-                <tfoot>
-                    <tr>
-                        <th>Итого</th>
-                        <th class="text-end">@branchSummary.Sum(x => x.Positions)</th>
-                        <th class="text-end">@branchSummary.Sum(x => x.CalculatedQuantity)</th>
-                        <th class="text-end">@branchSummary.Sum(x => x.TotalQuantity)</th>
-                        <th class="text-end">@branchSummary.Sum(x => x.MinAppliedPositions)</th>
-                        <th></th>
-                    </tr>
-                </tfoot>
-            </table>
+                    </thead>
+                    <tbody>
+                        @foreach (var row in branchSummary)
+                        {
+                            <tr class="@(row.BranchId == selectedBranchId ? "table-active" : string.Empty)">
+                                <td>@row.BranchName</td>
+                                <td class="text-end">@row.Positions</td>
+                                <td class="text-end">@row.CalculatedQuantity</td>
+                                <td class="text-end fw-medium">@row.TotalQuantity</td>
+                                <td class="text-end">@row.MinAppliedPositions</td>
+                                <td class="text-end">
+                                    <button class="btn btn-link btn-sm p-0"
+                                            @onclick="() => OnBranchSelectedAsync(row.BranchId)">
+                                        Показать
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                    <tfoot>
+                        <tr>
+                            <th>Итого</th>
+                            <th class="text-end">@branchSummary.Sum(x => x.Positions)</th>
+                            <th class="text-end">@branchSummary.Sum(x => x.CalculatedQuantity)</th>
+                            <th class="text-end">@branchSummary.Sum(x => x.TotalQuantity)</th>
+                            <th class="text-end">@branchSummary.Sum(x => x.MinAppliedPositions)</th>
+                            <th></th>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
             <div class="small text-muted px-3 py-2">
                 Количества суммируются в базовых единицах товаров.
             </div>

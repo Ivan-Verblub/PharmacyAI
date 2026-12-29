@@ -151,40 +151,42 @@
                     }
                 </div>
                 <div class="card-body">
-                    <table class="table abc-matrix mb-0">
-                        <thead>
-                            <tr>
-                                <th></th>
-                                <th>X <span class="fw-normal text-muted small">V ≤ @Num(report.XThreshold) %</span></th>
-                                <th>Y <span class="fw-normal text-muted small">≤ @Num(report.YThreshold) %</span></th>
-                                <th>Z <span class="fw-normal text-muted small">&gt; @Num(report.YThreshold) %</span></th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @foreach (var abc in new[] { "A", "B", "C" })
-                            {
+                    <div class="table-responsive">
+                        <table class="table abc-matrix mb-0">
+                            <thead>
                                 <tr>
-                                    <th>
-                                        @abc
-                                        <div class="fw-normal text-muted small">@AbcRange(abc)</div>
-                                    </th>
-                                    @foreach (var xyz in new[] { "X", "Y", "Z" })
-                                    {
-                                        var cell = report.Matrix.FirstOrDefault(x => x.Abc == abc && x.Xyz == xyz) ?? new AbcXyzCell { Abc = abc, Xyz = xyz };
-                                        var key = abc + xyz;
-
-                                        <td class="abc-cell abc-cell-@key.ToLowerInvariant() @(cellFilter == key ? "abc-cell-active" : string.Empty)"
-                                            title="@cell.Recommendation"
-                                            @onclick="() => cellFilter = cellFilter == key ? null : key">
-                                            <div class="abc-cell-key">@key</div>
-                                            <div class="abc-cell-count">@cell.Count</div>
-                                            <div class="abc-cell-share">@Num(cell.ValueShare) %</div>
-                                        </td>
-                                    }
+                                    <th></th>
+                                    <th>X <span class="fw-normal text-muted small">V ≤ @Num(report.XThreshold) %</span></th>
+                                    <th>Y <span class="fw-normal text-muted small">≤ @Num(report.YThreshold) %</span></th>
+                                    <th>Z <span class="fw-normal text-muted small">&gt; @Num(report.YThreshold) %</span></th>
                                 </tr>
-                            }
-                        </tbody>
-                    </table>
+                            </thead>
+                            <tbody>
+                                @foreach (var abc in new[] { "A", "B", "C" })
+                                {
+                                    <tr>
+                                        <th>
+                                            @abc
+                                            <div class="fw-normal text-muted small">@AbcRange(abc)</div>
+                                        </th>
+                                        @foreach (var xyz in new[] { "X", "Y", "Z" })
+                                        {
+                                            var cell = report.Matrix.FirstOrDefault(x => x.Abc == abc && x.Xyz == xyz) ?? new AbcXyzCell { Abc = abc, Xyz = xyz };
+                                            var key = abc + xyz;
+
+                                            <td class="abc-cell abc-cell-@key.ToLowerInvariant() @(cellFilter == key ? "abc-cell-active" : string.Empty)"
+                                                title="@cell.Recommendation"
+                                                @onclick="() => cellFilter = cellFilter == key ? null : key">
+                                                <div class="abc-cell-key">@key</div>
+                                                <div class="abc-cell-count">@cell.Count</div>
+                                                <div class="abc-cell-share">@Num(cell.ValueShare) %</div>
+                                            </td>
+                                        }
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
                     <div class="small text-muted mt-2">
                         В ячейке — число товаров и их доля в итоговом значении критерия. Нажмите на ячейку, чтобы отфильтровать список.
                     </div>
