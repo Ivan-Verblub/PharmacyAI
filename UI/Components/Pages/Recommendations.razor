@@ -1,6 +1,7 @@
 @page "/recommendations"
 @rendermode InteractiveServer
 @using UI.Models
+@using System.Globalization
 @using UI.Components.Shared
 @inject ApiClient Api
 
@@ -12,6 +13,9 @@
     <li>Выберите товар и филиал, чтобы сузить список. По заголовку колонки меняется сортировка.</li>
     <li>«Формула» открывает пошаговый расчёт: исходные данные, формулы и подставленные значения.</li>
     <li>Двойной щелчок по строке открывает карточку, где можно изменить количество или причину; «Добавить» создаёт рекомендацию вручную.</li>
+    <li>Колонка «Поставщик» показывает выбранного поставщика, цену и сумму. Щелчок по ней открывает сравнение предложений: можно выбрать поставщика вручную и закрепить его за товаром.</li>
+    <li>Выделите строки и выберите поставщика в панели «Поставщик для выбранных», чтобы назначить его сразу нескольким позициям. «Подобрать поставщиков» пересчитывает выбор по алгоритму из настроек.</li>
+    <li>Печатные формы заказа, сводной ведомости и анализа закупок открываются кнопкой «Печатные формы».</li>
     <li>Наблюдатель видит данные без права изменения.</li>
 </PageHint>
 
@@ -35,6 +39,18 @@
                          IncludeNoGroup="true"
                          Value="@selectedGroupId"
                          ValueChanged="OnGroupSelectedAsync" />
+        </div>
+
+        <div style="min-width: 200px;">
+            <label class="form-label">Поставщик</label>
+            <select class="form-select" value="@selectedSupplierId" @onchange="OnSupplierFilterChangedAsync">
+                <option value="">Все поставщики</option>
+                <option value="none">Без поставщика</option>
+                @foreach (var supplier in suppliers)
+                {
+                    <option value="@supplier.Id">@supplier.Name</option>
+                }
+            </select>
         </div>
 
         <div style="min-width: 200px;">
@@ -64,6 +80,52 @@
     </div>
 }
 
+@if (infoMessage is not null)
+{
+    <div class="alert alert-success">
+        @infoMessage
+    </div>
+}
+
+<div class="card mb-3">
+    <div class="card-body py-2 d-flex flex-wrap gap-2 align-items-center justify-content-between">
+        <div class="small">
+            Сумма закупки на странице: <span class="fw-semibold">@Money(paged.Items.Sum(x => x.SupplierAmount ?? 0))</span>
+            @if (paged.Items.Any(x => x.SupplierId is null))
+            {
+                <span class="text-warning ms-2">без поставщика: @paged.Items.Count(x => x.SupplierId is null)</span>
+            }
+        </div>
+
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+            <AuthorizeView Roles="Administrator,Manager">
+                <select class="form-select form-select-sm w-auto" @bind="bulkSupplierId" disabled="@(SelectedIds.Count == 0)">
+                    <option value="">Поставщик для выбранных (@SelectedIds.Count)</option>
+                    <option value="@AutoChoice">Автоподбор</option>
+                    @foreach (var supplier in suppliers.Where(x => x.IsActive))
+                    {
+                        <option value="@supplier.Id">@supplier.Name</option>
+                    }
+                </select>
+                <div class="form-check mb-0 small">
+                    <input class="form-check-input" type="checkbox" id="bulkPin" @bind="bulkPin" disabled="@(SelectedIds.Count == 0)" />
+                    <label class="form-check-label" for="bulkPin">закрепить</label>
+                </div>
+                <Button Color="ButtonColor.Secondary" Size="ButtonSize.Small"
+                        Disabled="@(SelectedIds.Count == 0 || string.IsNullOrWhiteSpace(bulkSupplierId) || busy)"
+                        @onclick="AssignSelectedAsync">
+                    Назначить
+                </Button>
+                <Button Color="ButtonColor.Secondary" Size="ButtonSize.Small" Disabled="busy" @onclick="ReselectAsync"
+                        TooltipTitle="Подобрать поставщиков по алгоритму из настроек; ручной выбор сохраняется">
+                    Подобрать поставщиков
+                </Button>
+            </AuthorizeView>
+            <a class="btn btn-sm btn-primary" href="@PrintFormsHref">Печатные формы</a>
+        </div>
+    </div>
+</div>
+
 <EntityTable TItem="Recommendation"
              Items="paged.Items"
              Columns="recommendationColumns"
@@ -90,6 +152,10 @@
 
 <CalculationModal @ref="calculationModal" />
 
+<SupplierChoiceModal @ref="supplierModal"
+                     Title="@supplierModalTitle"
+                     OnSaved="OnSupplierSavedAsync" />
+
 @code {
     private List<EntityColumn<Recommendation>> recommendationColumns = [];
     private PagedResult<Recommendation> paged = new();
@@ -105,6 +171,50 @@
     private IntegrationSettings settings = new();
     private CalculationModal calculationModal = default!;
     private bool canViewCalculation = true;
+
+    private const string AutoChoice = "__auto";
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+    private List<Supplier> suppliers = [];
+    private string selectedSupplierId = string.Empty;
+    private string bulkSupplierId = string.Empty;
+    private bool bulkPin;
+    private bool busy;
+    private string? infoMessage;
+    private SupplierChoiceModal supplierModal = default!;
+    private string supplierModalTitle = string.Empty;
+    private string? originalSupplierId;
+
+    private string PrintFormsHref
+    {
+        get
+        {
+            var query = new List<string>();
+
+            if (!string.IsNullOrWhiteSpace(selectedBranchId))
+            {
+                query.Add("branchId=" + Uri.EscapeDataString(selectedBranchId));
+            }
+
+            if (!string.IsNullOrWhiteSpace(selectedSupplierId))
+            {
+                query.Add("supplierId=" + Uri.EscapeDataString(selectedSupplierId));
+            }
+
+            return "purchase-forms" + (query.Count > 0 ? "?" + string.Join('&', query) : string.Empty);
+        }
+    }
+
+    private static string Money(decimal value) => value.ToString("#,##0.00", Ru) + " ₽";
+
+    private string GetSupplierName(string? supplierId) =>
+        suppliers.FirstOrDefault(x => x.Id == supplierId)?.Name ?? supplierId ?? "—";
+
+    private static string SelectionBadge(string mode) => mode switch
+    {
+        SupplierSelectionModes.Manual => "bg-primary",
+        SupplierSelectionModes.Pinned => "badge-brand",
+        _ => "badge-neutral"
+    };
 
     [CascadingParameter]
     private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
@@ -141,7 +251,8 @@
             {
                 Name = "Product",
                 Header = "Товар",
-                Width = 3,
+                Width = 2,
+                WrapMode = CellWrapMode.Wrap,
                 ValueSelector = recommendation => recommendation.ProductId,
                 CellTemplate = recommendation => @<span>@GetProductName(recommendation.ProductId)</span>
             },
@@ -150,7 +261,7 @@
             {
                 Name = nameof(Recommendation.BranchId),
                 Header = "Филиал",
-                Width = 2,
+                Width = 1,
                 ValueSelector = recommendation => recommendation.BranchId,
                 CellTemplate = recommendation => @<span>@GetBranchName(recommendation.BranchId)</span>
             },
@@ -159,13 +270,56 @@
             {
                 Name = nameof(Recommendation.Quantity),
                 Header = "Количество",
-                Width = 2,
+                Width = 1,
                 ValueSelector = recommendation => recommendation.Quantity,
                 CellTemplate = recommendation => @<span title="Расчёт: @recommendation.CalculatedQuantity, минимум: @recommendation.MinPurchaseQuantity">
                     @FormatQuantity(recommendation)
                     @if (recommendation.MinPurchaseApplied)
                     {
                         <span class="badge badge-brand ms-1">мин.</span>
+                    }
+                </span>
+            },
+
+            new EntityColumn<Recommendation>
+            {
+                Name = nameof(Recommendation.SupplierId),
+                Header = "Поставщик",
+                Width = 2,
+                WrapMode = CellWrapMode.Wrap,
+                ValueSelector = recommendation => recommendation.SupplierId,
+                CellTemplate = recommendation => @<button type="button"
+                        class="btn btn-link btn-sm p-0 text-start text-decoration-none"
+                        title="@recommendation.SupplierReason"
+                        @onclick="() => OpenSupplierAsync(recommendation)"
+                        @onclick:stopPropagation="true">
+                    @if (recommendation.SupplierId is null)
+                    {
+                        <span class="text-warning">Не выбран</span>
+                    }
+                    else
+                    {
+                        <span class="d-block">@GetSupplierName(recommendation.SupplierId)</span>
+                        <span class="small text-muted">
+                            @Money(recommendation.SupplierPrice ?? 0)
+                            <span class="badge @SelectionBadge(recommendation.SupplierSelection) ms-1">@SupplierSelectionModes.Title(recommendation.SupplierSelection)</span>
+                        </span>
+                    }
+                </button>
+            },
+
+            new EntityColumn<Recommendation>
+            {
+                Name = nameof(Recommendation.SupplierAmount),
+                Header = "Сумма",
+                Width = 1,
+                WrapMode = CellWrapMode.Wrap,
+                ValueSelector = recommendation => recommendation.SupplierAmount,
+                CellTemplate = recommendation => @<span class="text-nowrap" title="@(recommendation.HasOverpay ? $"Лучшая цена {Money(recommendation.BestPrice ?? 0)}" : "")">
+                    @(recommendation.SupplierAmount is { } amount ? Money(amount) : "—")
+                    @if (recommendation.HasOverpay)
+                    {
+                        <span class="badge bg-warning text-dark d-inline-block">дороже</span>
                     }
                 </span>
             },
@@ -221,6 +375,7 @@
         groups = await Api.GetProductGroupTreeAsync();
         categories = await Api.GetAll<ProductCategory>("api/productcategories");
         settings = await Api.GetSettingsAsync();
+        suppliers = (await Api.GetAll<Supplier>("api/suppliers")).OrderBy(x => x.Name).ToList();
         canViewCalculation = await CalculationAccess.CanViewAsync(settings, AuthenticationStateTask);
     }
 
@@ -326,6 +481,25 @@
                        type="text"
                        @bind="recommendation.Reason" />
             </div>
+
+            @if (!string.IsNullOrWhiteSpace(recommendation.Id))
+            {
+                <div class="col-md-6">
+                    <label class="form-label">Поставщик</label>
+                    <select class="form-select" @bind="recommendation.SupplierId">
+                        <option value="">Не выбран (автоподбор)</option>
+                        @foreach (var supplier in suppliers.Where(x => x.IsActive || x.Id == recommendation.SupplierId))
+                        {
+                            <option value="@supplier.Id">@supplier.Name</option>
+                        }
+                    </select>
+                    <div class="form-text">Сравнить цены можно щелчком по колонке «Поставщик».</div>
+                </div>
+
+                <div class="col-md-6 small text-muted align-self-center">
+                    @recommendation.SupplierReason
+                </div>
+            }
         </div>
     </div>;
 
@@ -344,7 +518,8 @@
                 new Dictionary<string, string?>
                 {
                     ["groupId"] = selectedGroupId,
-                    ["categoryId"] = selectedCategoryId
+                    ["categoryId"] = selectedCategoryId,
+                    ["supplierId"] = selectedSupplierId
                 });
 
             SelectedIds = [];
@@ -417,8 +592,13 @@
             AnalysisTo = recommendation.AnalysisTo,
             PurchaseFrom = recommendation.PurchaseFrom,
             PurchaseTo = recommendation.PurchaseTo,
-            PurchasePeriod = recommendation.PurchasePeriod
+            PurchasePeriod = recommendation.PurchasePeriod,
+            SupplierId = recommendation.SupplierId,
+            SupplierSelection = recommendation.SupplierSelection,
+            SupplierReason = recommendation.SupplierReason
         };
+
+        originalSupplierId = recommendation.SupplierId;
 
         await recommendationModal.ShowAsync(editingRecommendation);
     }
@@ -436,9 +616,117 @@
         }
         else
         {
+            if (string.IsNullOrWhiteSpace(recommendation.SupplierId))
+            {
+                recommendation.SupplierId = null;
+            }
+
+            var supplierChanged = recommendation.SupplierId != originalSupplierId;
+
+            if (supplierChanged && recommendation.SupplierId is not null)
+            {
+                recommendation.SupplierSelection = SupplierSelectionModes.Manual;
+            }
+
             await Api.Update("api/recommendations", recommendation.Id, recommendation);
+
+            // Поставщик очищен — возвращаем автоматический подбор.
+            if (supplierChanged && recommendation.SupplierId is null)
+            {
+                await Api.AssignSupplierAsync(new SupplierAssignRequest { RecommendationIds = [recommendation.Id] });
+            }
         }
 
         await LoadAsync();
+    }
+
+    private async Task OnSupplierFilterChangedAsync(ChangeEventArgs args)
+    {
+        selectedSupplierId = args.Value?.ToString() ?? string.Empty;
+        page = 1;
+
+        await LoadAsync();
+    }
+
+    private async Task OpenSupplierAsync(Recommendation recommendation)
+    {
+        supplierModalTitle = $"{GetProductName(recommendation.ProductId)} · {GetBranchName(recommendation.BranchId)}";
+        await supplierModal.ShowAsync(recommendation.Id);
+    }
+
+    private async Task OnSupplierSavedAsync()
+    {
+        infoMessage = "Поставщик сохранён.";
+        await LoadAsync();
+    }
+
+    private async Task AssignSelectedAsync()
+    {
+        busy = true;
+
+        try
+        {
+            var auto = bulkSupplierId == AutoChoice;
+            var result = await Api.AssignSupplierAsync(new SupplierAssignRequest
+            {
+                RecommendationIds = SelectedIds.ToList(),
+                SupplierId = auto ? null : bulkSupplierId,
+                Pin = !auto && bulkPin
+            });
+
+            await LoadAsync();
+            infoMessage = AssignMessage(result);
+            bulkSupplierId = string.Empty;
+            bulkPin = false;
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task ReselectAsync()
+    {
+        busy = true;
+
+        try
+        {
+            var result = await Api.ReselectSuppliersAsync(new SupplierReselectRequest
+            {
+                BranchId = string.IsNullOrWhiteSpace(selectedBranchId) ? null : selectedBranchId
+            });
+
+            await LoadAsync();
+            infoMessage = AssignMessage(result);
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private static string AssignMessage(SupplierAssignResult result)
+    {
+        var text = $"Обновлено позиций: {result.Updated}.";
+
+        if (result.WithoutPrice > 0)
+        {
+            text += $" Без подходящей цены: {result.WithoutPrice}.";
+        }
+
+        if (result.Pinned > 0)
+        {
+            text += $" Закреплено за товарами: {result.Pinned}.";
+        }
+
+        return text;
     }
 }

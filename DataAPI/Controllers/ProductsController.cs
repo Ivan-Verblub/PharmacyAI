@@ -268,10 +268,15 @@ public class ProductsController : ControllerBase
             return NotFound();
         }
 
+        // Цены поставщиков и закрепления удаляются вместе с товаром.
+        await _db.SupplierPrices.Where(x => x.ProductId == id).ExecuteDeleteAsync(cancellationToken);
+        await _db.ProductSuppliers.Where(x => x.ProductId == id).ExecuteDeleteAsync(cancellationToken);
+
         _db.Products.Remove(existing);
         await _db.SaveChangesAsync(cancellationToken);
 
         _cache.Invalidate(CacheKeys.Products);
+        _cache.Invalidate(CacheKeys.SupplierPrices);
 
         return NoContent();
     }

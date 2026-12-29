@@ -10,7 +10,7 @@ namespace DataAPI.Services;
 
 /// <summary>
 /// Загрузка пакета обмена в базу. Все разделы пакета записываются в одной транзакции
-/// в порядке зависимостей (единицы, филиалы, группы, категории, товары, остатки, движения):
+/// в порядке зависимостей (единицы, филиалы, группы, категории, товары, поставщики, цены поставщиков, остатки, движения):
 /// при любой ошибке прежние данные остаются без изменений.
 /// <list type="bullet">
 /// <item>Full — данные раздела организации полностью заменяются записями пакета;</item>
@@ -96,6 +96,8 @@ public class DataImportService
                 ImportSections.ProductGroups => mapper.ProductGroups(section).Cast<ITenantEntity>().ToList(),
                 ImportSections.ProductCategories => mapper.ProductCategories(section).Cast<ITenantEntity>().ToList(),
                 ImportSections.Products => mapper.Products(section).Cast<ITenantEntity>().ToList(),
+                ImportSections.Suppliers => mapper.Suppliers(section).Cast<ITenantEntity>().ToList(),
+                ImportSections.SupplierPrices => mapper.SupplierPrices(section).Cast<ITenantEntity>().ToList(),
                 ImportSections.Stocks => mapper.Stocks(section).Cast<ITenantEntity>().ToList(),
                 ImportSections.Flows => mapper.Flows(section).Cast<ITenantEntity>().ToList(),
                 _ => []
@@ -213,6 +215,8 @@ public class DataImportService
             ImportSections.ProductGroups => await WriteGroupsAsync(plan, organizationId, cancellationToken),
             ImportSections.ProductCategories => await WriteAsync(_db.ProductCategories, plan, organizationId, cancellationToken),
             ImportSections.Products => await WriteAsync(_db.Products, plan, organizationId, cancellationToken),
+            ImportSections.Suppliers => await WriteAsync(_db.Suppliers, plan, organizationId, cancellationToken),
+            ImportSections.SupplierPrices => await WriteSupplierPricesAsync(plan, organizationId, cancellationToken),
             ImportSections.Stocks => await WriteAsync(_db.Stocks, plan, organizationId, cancellationToken),
             ImportSections.Flows => await WriteFlowsAsync(plan, organizationId, cancellationToken),
             _ => 0
@@ -245,6 +249,27 @@ public class DataImportService
         }
 
         return await WriteAsync(_db.ProductGroups, plan, organizationId, cancellationToken);
+    }
+
+    /// <summary>
+    /// Прайс-листы: в режиме Full заменяются цены только тех поставщиков, которые есть в файле,
+    /// — прайс одного поставщика не удаляет цены остальных.
+    /// </summary>
+    private async Task<int> WriteSupplierPricesAsync(SectionPlan plan, Guid organizationId, CancellationToken cancellationToken)
+    {
+        if (plan.Mode != ImportModes.Full)
+        {
+            return await WriteAsync(_db.SupplierPrices, plan, organizationId, cancellationToken);
+        }
+
+        var suppliers = plan.Items.Cast<SupplierPrice>().Select(x => x.SupplierId).Distinct().ToList();
+
+        var deleted = await _db.SupplierPrices
+            .Where(x => x.OrganizationId == organizationId && suppliers.Contains(x.SupplierId))
+            .ExecuteDeleteAsync(cancellationToken);
+
+        await InsertAsync(_db.SupplierPrices, plan.Items.Cast<SupplierPrice>(), cancellationToken);
+        return deleted;
     }
 
     private async Task<int> WriteFlowsAsync(SectionPlan plan, Guid organizationId, CancellationToken cancellationToken)
@@ -341,6 +366,12 @@ public class DataImportService
             "Товары с несуществующей группой");
         await Warn(products, () => _db.Products.CountAsync(p => p.CategoryId != null && !_db.ProductCategories.Any(c => c.Id == p.CategoryId), cancellationToken),
             "Товары с несуществующей категорией");
+        var prices = touched.Overlaps([ImportSections.Products, ImportSections.Suppliers, ImportSections.SupplierPrices]);
+
+        await Warn(prices, () => _db.SupplierPrices.CountAsync(x => !_db.Products.Any(p => p.Id == x.ProductId), cancellationToken),
+            "Цены поставщиков на несуществующие товары");
+        await Warn(prices, () => _db.SupplierPrices.CountAsync(x => !_db.Suppliers.Any(s => s.Id == x.SupplierId), cancellationToken),
+            "Цены несуществующих поставщиков");
         await Warn(registers, () => _db.Stocks.CountAsync(s => !_db.Products.Any(p => p.Id == s.ProductId), cancellationToken),
             "Остатки по несуществующим товарам");
         await Warn(registers, () => _db.Stocks.CountAsync(s => !_db.Branches.Any(b => b.Id == s.BranchId), cancellationToken),

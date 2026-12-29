@@ -12,6 +12,8 @@ public static class ImportSections
     public const string ProductGroups = "productGroups";
     public const string ProductCategories = "productCategories";
     public const string Products = "products";
+    public const string Suppliers = "suppliers";
+    public const string SupplierPrices = "supplierPrices";
     public const string Stocks = "stocks";
     public const string Flows = "flows";
 
@@ -19,7 +21,7 @@ public static class ImportSections
     public const int PackageVersion = 1;
 
     public static readonly IReadOnlyList<string> All =
-        [Units, Branches, ProductGroups, ProductCategories, Products, Stocks, Flows];
+        [Units, Branches, ProductGroups, ProductCategories, Products, Suppliers, SupplierPrices, Stocks, Flows];
 
     private static readonly Dictionary<string, string> Aliases = BuildAliases();
 
@@ -30,6 +32,8 @@ public static class ImportSections
         ProductGroups => "Группы товаров",
         ProductCategories => "Категории товаров",
         Products => "Товары",
+        Suppliers => "Поставщики",
+        SupplierPrices => "Цены поставщиков",
         Stocks => "Остатки",
         Flows => "Движения",
         _ => section
@@ -42,6 +46,8 @@ public static class ImportSections
         ProductGroups => CacheKeys.ProductGroups,
         ProductCategories => CacheKeys.ProductCategories,
         Products => CacheKeys.Products,
+        Suppliers => CacheKeys.Suppliers,
+        SupplierPrices => CacheKeys.SupplierPrices,
         Stocks => CacheKeys.Stocks,
         Flows => CacheKeys.Flows,
         _ => throw new NotSupportedException(section)
@@ -73,6 +79,9 @@ public static class ImportSections
             [ProductGroups] = ["productgroups", "productgroup", "groups", "group", "группы", "группытоваров"],
             [ProductCategories] = ["productcategories", "productcategory", "categories", "category", "категории", "категориитоваров"],
             [Products] = ["products", "product", "товары", "товар", "номенклатура"],
+            [Suppliers] = ["suppliers", "supplier", "vendors", "vendor", "поставщики", "поставщик", "контрагенты"],
+            [SupplierPrices] = ["supplierprices", "supplierprice", "prices", "price", "pricelist", "pricelists",
+                "ценыпоставщиков", "ценапоставщика", "цены", "прайс", "прайслист", "прайсы"],
             [Stocks] = ["stocks", "stock", "остатки", "остаток"],
             [Flows] = ["flows", "flow", "движения", "движение", "продажи"]
         };

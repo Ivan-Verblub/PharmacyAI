@@ -12,6 +12,7 @@
     <li>«Проверить» читает файл и проверяет данные без записи, «Загрузить сейчас» загружает из источника, а файл с компьютера можно выбрать и загрузить прямо со страницы. Образцы файлов есть в заголовке блока импорта.</li>
     <li>В блоках анализа задаются период истории, период закупки, уровень сервиса и кто видит расчёт рекомендаций.</li>
     <li>Разделы «Аномальные продажи» и «ABC/XYZ-анализ» задают пороги по умолчанию для отчётов.</li>
+    <li>«Подбор поставщиков» определяет алгоритм выбора поставщика для рекомендаций. Закрепления за товаром и ручной выбор имеют приоритет над алгоритмом.</li>
     <li>После изменений нажмите «Сохранить», «Отменить» возвращает сохранённые значения. Изменять настройки могут менеджеры и администраторы.</li>
 </PageHint>
 
@@ -202,6 +203,82 @@
     </div>
 </div>
 
+<div class="card mb-4">
+    <div class="card-header fw-semibold">
+        Подбор поставщиков
+    </div>
+
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-md-5">
+                <label class="form-label">Алгоритм выбора приоритетного поставщика</label>
+                <select class="form-select" @bind="settings.Suppliers.Algorithm">
+                    @foreach (var algorithm in SupplierAlgorithms.All)
+                    {
+                        <option value="@algorithm">@SupplierAlgorithms.Title(algorithm)</option>
+                    }
+                </select>
+                <div class="form-text">@AlgorithmHint(settings.Suppliers.Algorithm)</div>
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label">Допуск по цене, %</label>
+                <input class="form-control" type="number" min="0" max="100" step="0.5"
+                       disabled="@(settings.Suppliers.Algorithm != SupplierAlgorithms.PriorityWithTolerance)"
+                       @bind="settings.Suppliers.PriceTolerancePercent" />
+                <div class="form-text">На сколько цена приоритетного поставщика может превышать минимальную.</div>
+            </div>
+
+            <div class="col-md-4">
+                <label class="form-label">Срок действия цены, дней</label>
+                <input class="form-control" type="number" min="0" max="3650" @bind="settings.Suppliers.PriceMaxAgeDays" />
+                <div class="form-text">Цены старше этого срока не используются. 0 — без ограничения.</div>
+            </div>
+
+            @if (settings.Suppliers.Algorithm == SupplierAlgorithms.Weighted)
+            {
+                <div class="col-md-4">
+                    <label class="form-label">Вес цены</label>
+                    <input class="form-control" type="number" min="0" max="1" step="0.05" @bind="settings.Suppliers.PriceWeight" />
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label">Вес срока поставки</label>
+                    <input class="form-control" type="number" min="0" max="1" step="0.05" @bind="settings.Suppliers.DeliveryWeight" />
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label">Вес приоритета</label>
+                    <input class="form-control" type="number" min="0" max="1" step="0.05" @bind="settings.Suppliers.PriorityWeight" />
+                </div>
+                <div class="col-12 form-text mt-0">
+                    Оценка S = w<sub>ц</sub>·Ц/Ц<sub>min</sub> + w<sub>с</sub>·(С+1)/(С<sub>min</sub>+1) + w<sub>п</sub>·Р/Р<sub>min</sub>; выбирается поставщик с наименьшей оценкой. Сумма весов: @((settings.Suppliers.PriceWeight + settings.Suppliers.DeliveryWeight + settings.Suppliers.PriorityWeight).ToString("0.##")).
+                </div>
+            }
+
+            <div class="col-md-6">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="supAuto" @bind="settings.Suppliers.AutoSelect" />
+                    <label class="form-check-label" for="supAuto">Подбирать поставщика автоматически при анализе</label>
+                </div>
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="supOnlyPriority" @bind="settings.Suppliers.OnlyPrioritySuppliers" />
+                    <label class="form-check-label" for="supOnlyPriority">Только приоритетные поставщики</label>
+                </div>
+            </div>
+
+            <div class="col-md-6">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="supLimits" @bind="settings.Suppliers.RespectSupplierLimits" />
+                    <label class="form-check-label" for="supLimits">Учитывать минимальную партию и кратность</label>
+                </div>
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="supAvailable" @bind="settings.Suppliers.RequireAvailability" />
+                    <label class="form-check-label" for="supAvailable">Исключать предложения без достаточного наличия</label>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <ImportPanel Settings="settings.Import"
              OnScheduleClicked="OpenScheduleModalAsync"
              SaveBeforeRun="SaveBeforeImportAsync" />
@@ -226,6 +303,16 @@
                      OnSave="SaveScheduleAsync" />
 
 @code {
+    private static string AlgorithmHint(string algorithm) => algorithm switch
+    {
+        SupplierAlgorithms.Priority => "Поставщик с наивысшим приоритетом (1 — главный), при равенстве — дешевле.",
+        SupplierAlgorithms.MinPrice => "Самая низкая цена за единицу среди подходящих предложений.",
+        SupplierAlgorithms.PriorityWithTolerance => "Приоритетный поставщик, если его цена в пределах допуска от минимальной, иначе — самый дешёвый.",
+        SupplierAlgorithms.FastestDelivery => "Наименьший срок поставки, при равенстве — дешевле.",
+        SupplierAlgorithms.Weighted => "Взвешенная оценка по цене, сроку поставки и приоритету.",
+        _ => string.Empty
+    };
+
     [CascadingParameter]
     private Task<AuthenticationState> AuthState { get; set; } = default!;
 

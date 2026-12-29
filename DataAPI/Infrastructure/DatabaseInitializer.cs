@@ -287,7 +287,70 @@ public class DatabaseInitializer
             ("purchase_from", "timestamp without time zone NULL"),
             ("purchase_to", "timestamp without time zone NULL"),
             ("purchase_period", "text NOT NULL DEFAULT ''"),
-            ("calculation", "jsonb NULL")
+            ("calculation", "jsonb NULL"),
+            ("supplier_id", "text NULL"),
+            ("supplier_price", "numeric(18,2) NULL"),
+            ("supplier_quantity", "integer NOT NULL DEFAULT 0"),
+            ("supplier_amount", "numeric(18,2) NULL"),
+            ("best_price", "numeric(18,2) NULL"),
+            ("supplier_selection", "text NOT NULL DEFAULT 'None'"),
+            ("supplier_reason", "text NOT NULL DEFAULT ''")
+        ]),
+
+        // Поставщики организации (priority: 0 — обычный, 1.. — приоритетный).
+        new("suppliers",
+        [
+            ("id", "text NOT NULL"),
+            ("code", "text NOT NULL DEFAULT ''"),
+            ("name", "text NOT NULL DEFAULT ''"),
+            ("inn", "text NOT NULL DEFAULT ''"),
+            ("kpp", "text NOT NULL DEFAULT ''"),
+            ("priority", "integer NOT NULL DEFAULT 0"),
+            ("delivery_days", "integer NOT NULL DEFAULT 0"),
+            ("min_order_amount", "numeric(18,2) NOT NULL DEFAULT 0"),
+            ("phone", "text NOT NULL DEFAULT ''"),
+            ("email", "text NOT NULL DEFAULT ''"),
+            ("address", "text NOT NULL DEFAULT ''"),
+            ("comment", "text NOT NULL DEFAULT ''"),
+            ("is_active", "boolean NOT NULL DEFAULT true")
+        ],
+        Constraints:
+        [
+            "CONSTRAINT ck_suppliers_priority CHECK (priority >= 0)"
+        ]),
+
+        // Цены поставщиков (id = «поставщик|товар»), цена за базовую единицу товара.
+        new("supplier_prices",
+        [
+            ("id", "text NOT NULL"),
+            ("supplier_id", "text NOT NULL"),
+            ("product_id", "text NOT NULL"),
+            ("supplier_product_code", "text NOT NULL DEFAULT ''"),
+            ("price", "numeric(18,2) NOT NULL DEFAULT 0"),
+            ("min_quantity", "integer NOT NULL DEFAULT 0"),
+            ("multiplicity", "integer NOT NULL DEFAULT 1"),
+            ("available", "integer NULL"),
+            ("delivery_days", "integer NULL"),
+            ("valid_from", "timestamp without time zone NULL"),
+            ("valid_to", "timestamp without time zone NULL"),
+            ("updated_at", $"timestamp without time zone NOT NULL DEFAULT {UtcNow}")
+        ],
+        Constraints:
+        [
+            "CONSTRAINT ck_supplier_prices_price CHECK (price >= 0)",
+            "CONSTRAINT ck_supplier_prices_multiplicity CHECK (multiplicity >= 1)"
+        ]),
+
+        // Закреплённые поставщики товаров (id = «товар|филиал», «*» — все филиалы).
+        new("product_suppliers",
+        [
+            ("id", "text NOT NULL"),
+            ("product_id", "text NOT NULL"),
+            ("branch_id", "text NOT NULL DEFAULT '*'"),
+            ("supplier_id", "text NOT NULL"),
+            ("comment", "text NOT NULL DEFAULT ''"),
+            ("created_by", "text NOT NULL DEFAULT ''"),
+            ("created_at", $"timestamp without time zone NOT NULL DEFAULT {UtcNow}")
         ])
     ];
 
@@ -353,6 +416,18 @@ public class DatabaseInitializer
         new("ix_recommendations_org_date", "recommendations", "(organization_id, date DESC)"),
         new("ix_recommendations_org_branch", "recommendations", "(organization_id, branch_id)"),
         new("ix_recommendations_org_product_branch", "recommendations", "(organization_id, product_id, branch_id)"),
+        new("ix_recommendations_org_supplier", "recommendations", "(organization_id, supplier_id) WHERE supplier_id IS NOT NULL"),
+
+        // Поставщики и цены.
+        new("ix_suppliers_org_name", "suppliers", "(organization_id, name)"),
+        new("ix_suppliers_org_code", "suppliers", "(organization_id, code)"),
+        new("ix_suppliers_org_priority", "suppliers", "(organization_id, priority) WHERE is_active"),
+        new("ux_supplier_prices_org_supplier_product", "supplier_prices", "(organization_id, supplier_id, product_id)", Unique: true),
+        new("ix_supplier_prices_org_product", "supplier_prices", "(organization_id, product_id)"),
+        new("ix_supplier_prices_org_valid_to", "supplier_prices", "(organization_id, valid_to) WHERE valid_to IS NOT NULL"),
+        new("ux_product_suppliers_org_product_branch", "product_suppliers", "(organization_id, product_id, branch_id)", Unique: true),
+        new("ix_product_suppliers_org_supplier", "product_suppliers", "(organization_id, supplier_id)"),
+        new("ix_suppliers_name_trgm", "suppliers", "USING gin (name gin_trgm_ops)", RequiresTrigram: true),
 
         // Поиск по подстроке (ILIKE '%...%') — только при наличии pg_trgm.
         new("ix_products_name_trgm", "products", "USING gin (name gin_trgm_ops)", RequiresTrigram: true),

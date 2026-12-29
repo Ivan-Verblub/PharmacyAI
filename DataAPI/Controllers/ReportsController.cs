@@ -21,17 +21,36 @@ public class ReportsController : ControllerBase
     private readonly SalesReportService _reports;
     private readonly IDataCache _cache;
     private readonly ITenantContext _tenant;
+    private readonly PurchaseReportService _purchases;
 
     public ReportsController(
         PharmacyDbContext db,
         SalesReportService reports,
         IDataCache cache,
-        ITenantContext tenant)
+        ITenantContext tenant,
+        PurchaseReportService purchases)
     {
+        _purchases = purchases;
         _db = db;
         _reports = reports;
         _cache = cache;
         _tenant = tenant;
+    }
+
+    /// <summary>
+    /// Данные печатных форм закупок: заказы поставщикам, сводная ведомость, анализ выбора поставщиков.
+    /// </summary>
+    [HttpPost("purchases")]
+    public async Task<ActionResult<PurchaseReport>> Purchases(
+        [FromBody] PurchaseReportRequest request,
+        CancellationToken cancellationToken)
+    {
+        var report = await _purchases.BuildAsync(request, cancellationToken);
+
+        HttpContext.Audit().Message = $"Печатная форма закупок: {report.Lines.Count} позиций, " +
+                                      $"{report.Suppliers.Count} поставщиков, сумма {report.TotalAmount:0.00}";
+
+        return Ok(report);
     }
 
     /// <summary>ABC/XYZ-анализ ассортимента за период.</summary>

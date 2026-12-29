@@ -16,6 +16,9 @@ public class IntegrationSettings
     /// <summary>Параметры ABC/XYZ-анализа по умолчанию.</summary>
     public AbcXyzSettings AbcXyz { get; set; } = new();
 
+    /// <summary>Подбор поставщиков для рекомендаций.</summary>
+    public SupplierSelectionSettings Suppliers { get; set; } = new();
+
     /// <summary>
     /// Импорт данных: один источник (файл или каталог), одно расписание,
     /// пакет обмена PharmacyAI.Exchange со всеми разделами (см. docs/import-format.md).
@@ -121,6 +124,43 @@ public class AbcXyzSettings
 
     /// <summary>Граница класса Y, коэффициент вариации %.</summary>
     public double YThreshold { get; set; } = 25;
+}
+
+/// <summary>
+/// Подбор приоритетного поставщика. Закреплённый за товаром поставщик и ручной выбор
+/// в рекомендации имеют приоритет над алгоритмом.
+/// </summary>
+public class SupplierSelectionSettings
+{
+    /// <summary>Подбирать поставщика автоматически при расчёте рекомендаций.</summary>
+    public bool AutoSelect { get; set; } = true;
+
+    /// <summary>Алгоритм: Priority, MinPrice, PriorityWithTolerance, FastestDelivery, Weighted.</summary>
+    public string Algorithm { get; set; } = DataAPI.Models.SupplierAlgorithms.PriorityWithTolerance;
+
+    /// <summary>Допуск по цене для алгоритма «Приоритет с допуском», %.</summary>
+    public double PriceTolerancePercent { get; set; } = 5;
+
+    /// <summary>Вес цены во взвешенной оценке.</summary>
+    public double PriceWeight { get; set; } = 0.6;
+
+    /// <summary>Вес срока поставки во взвешенной оценке.</summary>
+    public double DeliveryWeight { get; set; } = 0.25;
+
+    /// <summary>Вес приоритета поставщика во взвешенной оценке.</summary>
+    public double PriorityWeight { get; set; } = 0.15;
+
+    /// <summary>Выбирать только среди приоритетных поставщиков, если у товара есть их цены.</summary>
+    public bool OnlyPrioritySuppliers { get; set; }
+
+    /// <summary>Учитывать минимальную партию и кратность поставщика при расчёте количества к заказу.</summary>
+    public bool RespectSupplierLimits { get; set; } = true;
+
+    /// <summary>Исключать поставщиков, у которых доступный остаток меньше количества к заказу.</summary>
+    public bool RequireAvailability { get; set; }
+
+    /// <summary>Не учитывать цены, обновлённые раньше указанного числа дней (0 — не ограничивать).</summary>
+    public int PriceMaxAgeDays { get; set; }
 }
 
 public static class AbcCriteria

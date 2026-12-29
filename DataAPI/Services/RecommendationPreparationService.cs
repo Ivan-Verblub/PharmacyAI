@@ -77,9 +77,12 @@ public class RecommendationPreparationService
 
     private readonly PharmacyDbContext _db;
 
-    public RecommendationPreparationService(PharmacyDbContext db)
+    private readonly SupplierSelectionService? _suppliers;
+
+    public RecommendationPreparationService(PharmacyDbContext db, SupplierSelectionService? suppliers = null)
     {
         _db = db;
+        _suppliers = suppliers;
     }
 
     public Task<RecommendationPrompt> BuildPromptAsync(
@@ -783,6 +786,17 @@ public class RecommendationPreparationService
     public async Task SaveRecommendationsAsync(
         RecommendationPrompt prompt,
         IReadOnlyList<ProductForecastContext> contexts,
+        CancellationToken cancellationToken = default) =>
+        await SaveRecommendationsAsync(prompt, contexts, null, cancellationToken);
+
+    /// <summary>
+    /// Сохраняет рекомендации и подбирает поставщиков. Ручной выбор поставщика
+    /// из заменяемых рекомендаций переносится в новые, если у поставщика есть действующая цена.
+    /// </summary>
+    public async Task SaveRecommendationsAsync(
+        RecommendationPrompt prompt,
+        IReadOnlyList<ProductForecastContext> contexts,
+        SupplierSelectionSettings? supplierSettings,
         CancellationToken cancellationToken = default)
     {
         var branchIds = prompt.BranchIds.ToList();
@@ -843,6 +857,11 @@ public class RecommendationPreparationService
             replaced = replaced.Where(x => productIds.Contains(x.ProductId));
         }
 
+        if (_suppliers is not null && supplierSettings is not null)
+        {
+            await AssignSuppliersAsync(prompt, recommendations, replaced, supplierSettings, cancellationToken);
+        }
+
         await replaced.ExecuteDeleteAsync(cancellationToken);
 
         _db.Recommendations.AddRange(recommendations);
@@ -851,6 +870,59 @@ public class RecommendationPreparationService
         await transaction.CommitAsync(cancellationToken);
 
         _db.ChangeTracker.Clear();
+    }
+
+    private async Task AssignSuppliersAsync(
+        RecommendationPrompt prompt,
+        List<Recommendation> recommendations,
+        IQueryable<Recommendation> replaced,
+        SupplierSelectionSettings settings,
+        CancellationToken cancellationToken)
+    {
+        var manual = (await replaced
+                .AsNoTracking()
+                .Where(x => x.SupplierSelection == SupplierSelectionModes.Manual && x.SupplierId != null)
+                .Select(x => new { x.ProductId, x.BranchId, x.SupplierId })
+                .ToListAsync(cancellationToken))
+            .GroupBy(x => (x.ProductId, x.BranchId))
+            .ToDictionary(g => g.Key, g => g.First().SupplierId!);
+
+        if (!settings.AutoSelect && manual.Count == 0)
+        {
+            return;
+        }
+
+        var catalog = await _suppliers!.LoadCatalogAsync(
+            settings,
+            prompt.TargetDate,
+            recommendations.Select(x => x.ProductId).ToList(),
+            cancellationToken);
+
+        if (catalog.IsEmpty)
+        {
+            return;
+        }
+
+        foreach (var recommendation in recommendations)
+        {
+            SupplierChoice? choice = null;
+
+            if (manual.TryGetValue((recommendation.ProductId, recommendation.BranchId), out var supplierId))
+            {
+                choice = _suppliers.ChooseManual(catalog, recommendation.ProductId, recommendation.BranchId,
+                    recommendation.Quantity, supplierId, "ранее");
+            }
+
+            if (choice is null && settings.AutoSelect)
+            {
+                choice = _suppliers.Choose(catalog, recommendation.ProductId, recommendation.BranchId, recommendation.Quantity);
+            }
+
+            if (choice is not null)
+            {
+                SupplierSelectionService.Apply(recommendation, choice);
+            }
+        }
     }
 
     private static string NormalizeBranch(string? branchId) =>

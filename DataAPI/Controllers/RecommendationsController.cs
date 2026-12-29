@@ -19,14 +19,17 @@ public class RecommendationsController : ControllerBase
     private readonly RecommendationPreparationService _recommendationPreparationService;
     private readonly RecommendationAnalysisService _recommendationAnalysisService;
     private readonly OrganizationSettingsStore _settingsStore;
+    private readonly SupplierSelectionService _suppliers;
 
     public RecommendationsController(
         PharmacyDbContext db,
         IDataCache cache,
         RecommendationPreparationService recommendationPreparationService,
         RecommendationAnalysisService recommendationAnalysisService,
-        OrganizationSettingsStore settingsStore)
+        OrganizationSettingsStore settingsStore,
+        SupplierSelectionService suppliers)
     {
+        _suppliers = suppliers;
         _db = db;
         _cache = cache;
         _recommendationPreparationService = recommendationPreparationService;
@@ -65,6 +68,7 @@ public class RecommendationsController : ControllerBase
         [FromQuery] string? branchId = null,
         [FromQuery] string? groupId = null,
         [FromQuery] string? categoryId = null,
+        [FromQuery] string? supplierId = null,
         CancellationToken cancellationToken = default)
     {
         (page, pageSize) = QueryHelpers.NormalizePaging(page, pageSize);
@@ -75,7 +79,7 @@ public class RecommendationsController : ControllerBase
             CacheKeys.Recommendations,
             page,
             pageSize,
-            $"{productId}|branch={branchId}|group={groupId}|category={categoryId}",
+            $"{productId}|branch={branchId}|group={groupId}|category={categoryId}|supplier={supplierId}",
             sortBy,
             sortDescending);
 
@@ -108,6 +112,16 @@ public class RecommendationsController : ControllerBase
         if (!string.IsNullOrWhiteSpace(categoryId))
         {
             query = query.Where(r => _db.Products.Any(p => p.Id == r.ProductId && p.CategoryId == categoryId));
+        }
+
+        // supplierId = «none» — позиции без поставщика.
+        if (supplierId == "none")
+        {
+            query = query.Where(x => x.SupplierId == null);
+        }
+        else if (!string.IsNullOrWhiteSpace(supplierId))
+        {
+            query = query.Where(x => x.SupplierId == supplierId);
         }
 
         var totalCount = await query.CountAsync(cancellationToken);
@@ -153,6 +167,14 @@ public class RecommendationsController : ControllerBase
             nameof(Recommendation.Quantity) => sortDescending
                 ? query.OrderByDescending(x => x.Quantity)
                 : query.OrderBy(x => x.Quantity),
+
+            nameof(Recommendation.SupplierId) => sortDescending
+                ? query.OrderByDescending(x => x.SupplierId)
+                : query.OrderBy(x => x.SupplierId),
+
+            nameof(Recommendation.SupplierAmount) => sortDescending
+                ? query.OrderByDescending(x => x.SupplierAmount)
+                : query.OrderBy(x => x.SupplierAmount),
 
             _ => sortDescending
                 ? query.OrderByDescending(x => x.Date)
@@ -208,6 +230,23 @@ public class RecommendationsController : ControllerBase
         }
 
         recommendation.Id = Guid.NewGuid().ToString();
+        recommendation.Calculation = null;
+
+        var settings = await _settingsStore.LoadAsync(cancellationToken);
+        var requestedSupplier = recommendation.SupplierId;
+        SupplierSelectionService.Clear(recommendation, string.Empty);
+
+        var catalog = await _suppliers.LoadCatalogAsync(settings.Suppliers, recommendation.Date, [recommendation.ProductId], cancellationToken);
+        var choice = !string.IsNullOrWhiteSpace(requestedSupplier)
+            ? _suppliers.ChooseManual(catalog, recommendation.ProductId, recommendation.BranchId, recommendation.Quantity, requestedSupplier, User.Identity?.Name ?? string.Empty)
+            : settings.Suppliers.AutoSelect
+                ? _suppliers.Choose(catalog, recommendation.ProductId, recommendation.BranchId, recommendation.Quantity)
+                : null;
+
+        if (choice is not null)
+        {
+            SupplierSelectionService.Apply(recommendation, choice);
+        }
 
         _db.Recommendations.Add(recommendation);
         await _db.SaveChangesAsync(cancellationToken);
@@ -260,11 +299,32 @@ public class RecommendationsController : ControllerBase
             existing.Calculation = calculation;
         }
 
+        var supplierChanged = (recommendation.SupplierId ?? string.Empty) != (existing.SupplierId ?? string.Empty)
+                              && recommendation.SupplierSelection == SupplierSelectionModes.Manual;
+        var positionChanged = existing.Quantity != recommendation.Quantity
+                              || existing.ProductId != recommendation.ProductId
+                              || existing.BranchId != recommendation.BranchId;
+
         existing.Date = recommendation.Date;
         existing.ProductId = recommendation.ProductId;
         existing.BranchId = recommendation.BranchId;
         existing.Quantity = recommendation.Quantity;
         existing.Reason = recommendation.Reason;
+
+        // Количество или товар изменились — пересчитываем количество и сумму у поставщика.
+        if (positionChanged || supplierChanged)
+        {
+            var settings = await _settingsStore.LoadAsync(cancellationToken);
+            var catalog = await _suppliers.LoadCatalogAsync(settings.Suppliers, existing.Date, [existing.ProductId], cancellationToken);
+            var manualSupplier = supplierChanged ? recommendation.SupplierId
+                : existing.SupplierSelection == SupplierSelectionModes.Manual ? existing.SupplierId : null;
+
+            ApplyChoice(existing, string.IsNullOrWhiteSpace(manualSupplier)
+                ? settings.Suppliers.AutoSelect || existing.SupplierId is not null
+                    ? _suppliers.Choose(catalog, existing.ProductId, existing.BranchId, existing.Quantity)
+                    : null
+                : _suppliers.ChooseManual(catalog, existing.ProductId, existing.BranchId, existing.Quantity, manualSupplier, User.Identity?.Name ?? string.Empty));
+        }
 
         await _db.SaveChangesAsync(cancellationToken);
 
@@ -353,7 +413,9 @@ public class RecommendationsController : ControllerBase
                 TotalQuantity = g.Sum(x => x.Quantity),
                 CalculatedQuantity = g.Sum(x => x.CalculatedQuantity),
                 MinAppliedPositions = g.Count(x =>
-                    x.MinPurchaseQuantity > 0 && x.CalculatedQuantity < x.MinPurchaseQuantity)
+                    x.MinPurchaseQuantity > 0 && x.CalculatedQuantity < x.MinPurchaseQuantity),
+                Amount = g.Sum(x => x.SupplierAmount ?? 0),
+                WithoutSupplier = g.Count(x => x.SupplierId == null)
             })
             .ToListAsync(cancellationToken);
 
@@ -369,7 +431,9 @@ public class RecommendationsController : ControllerBase
                 Positions = g.Positions,
                 TotalQuantity = g.TotalQuantity,
                 CalculatedQuantity = g.CalculatedQuantity,
-                MinAppliedPositions = g.MinAppliedPositions
+                MinAppliedPositions = g.MinAppliedPositions,
+                Amount = g.Amount,
+                WithoutSupplier = g.WithoutSupplier
             })
             .OrderBy(x => x.BranchName)
             .ToList();
@@ -411,6 +475,249 @@ public class RecommendationsController : ControllerBase
         });
     }
 
+    /// <summary>Предложения поставщиков по позиции рекомендации — для ручного выбора.</summary>
+    [HttpGet("{id}/offers")]
+    public async Task<ActionResult<SupplierOffersResponse>> GetOffers(string id, CancellationToken cancellationToken)
+    {
+        var recommendation = await _db.Recommendations
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+
+        if (recommendation is null)
+        {
+            return NotFound();
+        }
+
+        var settings = await _settingsStore.LoadAsync(cancellationToken);
+        var catalog = await _suppliers.LoadCatalogAsync(settings.Suppliers, recommendation.Date, [recommendation.ProductId], cancellationToken);
+        var choice = _suppliers.Choose(catalog, recommendation.ProductId, recommendation.BranchId, recommendation.Quantity);
+
+        foreach (var offer in choice.Offers)
+        {
+            // В списке отмечается текущий выбор рекомендации, а не результат алгоритма.
+            offer.IsSelected = offer.SupplierId == recommendation.SupplierId;
+        }
+
+        return Ok(new SupplierOffersResponse
+        {
+            ProductId = recommendation.ProductId,
+            BranchId = recommendation.BranchId,
+            Quantity = recommendation.Quantity,
+            Algorithm = settings.Suppliers.Algorithm,
+            AlgorithmTitle = SupplierAlgorithms.Title(settings.Suppliers.Algorithm),
+            PinnedSupplierId = catalog.FindPin(recommendation.ProductId, recommendation.BranchId)?.SupplierId,
+            RecommendedSupplierId = choice.Selected?.SupplierId,
+            RecommendedReason = choice.Reason,
+            Offers = [.. choice.Offers]
+        });
+    }
+
+    /// <summary>
+    /// Ручной выбор поставщика для одной или нескольких рекомендаций. Пустой поставщик —
+    /// вернуть автоматический подбор. Pin — дополнительно закрепить поставщика за товаром.
+    /// </summary>
+    [HttpPut("suppliers")]
+    [Authorize(Policy = AuthPolicies.Edit)]
+    public async Task<ActionResult<SupplierAssignResult>> AssignSupplier(
+        [FromBody] SupplierAssignRequest request,
+        CancellationToken cancellationToken)
+    {
+        var ids = request.RecommendationIds.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
+
+        if (ids.Count == 0)
+        {
+            return BadRequest("Не выбраны рекомендации.");
+        }
+
+        Supplier? supplier = null;
+
+        if (!string.IsNullOrWhiteSpace(request.SupplierId))
+        {
+            supplier = await _db.Suppliers.AsNoTracking().FirstOrDefaultAsync(x => x.Id == request.SupplierId, cancellationToken);
+
+            if (supplier is null)
+            {
+                return BadRequest("Поставщик не найден.");
+            }
+
+            if (!supplier.IsActive)
+            {
+                return BadRequest($"Поставщик «{supplier.Name}» неактивен.");
+            }
+        }
+
+        var recommendations = await _db.Recommendations
+            .Where(x => ids.Contains(x.Id))
+            .ToListAsync(cancellationToken);
+
+        var userName = User.Identity?.Name ?? string.Empty;
+        var result = new SupplierAssignResult();
+
+        if (supplier is not null && request.Pin)
+        {
+            foreach (var key in recommendations
+                         .Select(x => (x.ProductId, Branch: request.PinAllBranches ? ProductSupplier.AllBranches : x.BranchId))
+                         .Distinct())
+            {
+                var pinId = ProductSupplier.BuildId(key.ProductId, key.Branch);
+                var pin = await _db.ProductSuppliers.FirstOrDefaultAsync(x => x.Id == pinId, cancellationToken);
+
+                if (pin is null)
+                {
+                    _db.ProductSuppliers.Add(new ProductSupplier
+                    {
+                        Id = pinId,
+                        ProductId = key.ProductId,
+                        BranchId = key.Branch,
+                        SupplierId = supplier.Id,
+                        CreatedBy = userName,
+                        CreatedAt = DateTime.UtcNow
+                    });
+                }
+                else
+                {
+                    pin.SupplierId = supplier.Id;
+                    pin.CreatedBy = userName;
+                    pin.CreatedAt = DateTime.UtcNow;
+                }
+
+                result.Pinned++;
+            }
+
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+
+        var settings = await _settingsStore.LoadAsync(cancellationToken);
+        var catalog = await _suppliers.LoadCatalogAsync(
+            settings.Suppliers,
+            null,
+            recommendations.Select(x => x.ProductId).ToList(),
+            cancellationToken);
+
+        foreach (var recommendation in recommendations)
+        {
+            var choice = supplier is null || request.Pin
+                ? _suppliers.Choose(catalog, recommendation.ProductId, recommendation.BranchId, recommendation.Quantity)
+                : _suppliers.ChooseManual(catalog, recommendation.ProductId, recommendation.BranchId,
+                    recommendation.Quantity, supplier.Id, userName);
+
+            if (choice is null || (supplier is not null && choice.Selected?.SupplierId != supplier.Id))
+            {
+                result.WithoutPrice++;
+                continue;
+            }
+
+            ApplyChoice(recommendation, choice);
+            result.Updated++;
+        }
+
+        await _db.SaveChangesAsync(cancellationToken);
+        _cache.Invalidate(CacheKeys.Recommendations);
+
+        var note = HttpContext.Audit();
+        note.Message = supplier is null
+            ? $"Автоподбор поставщика для {result.Updated} рекомендаций"
+            : $"Поставщик «{supplier.Name}» назначен вручную для {result.Updated} рекомендаций" +
+              (result.Pinned > 0 ? $", закреплено за товарами: {result.Pinned}" : string.Empty);
+
+        if (result.WithoutPrice > 0)
+        {
+            note.Level = Models.AuditLevel.Warning;
+            note.Message += $". Без действующей цены поставщика: {result.WithoutPrice}";
+        }
+
+        return Ok(result);
+    }
+
+    /// <summary>Повторный подбор поставщиков (после загрузки цен или смены алгоритма).</summary>
+    [HttpPost("suppliers/reselect")]
+    [Authorize(Policy = AuthPolicies.Edit)]
+    public async Task<ActionResult<SupplierAssignResult>> ReselectSuppliers(
+        [FromBody] SupplierReselectRequest request,
+        CancellationToken cancellationToken)
+    {
+        var settings = await _settingsStore.LoadAsync(cancellationToken);
+        var query = _db.Recommendations.AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(request.BranchId))
+        {
+            query = query.Where(x => x.BranchId == request.BranchId);
+        }
+
+        var recommendations = await query.ToListAsync(cancellationToken);
+        var catalog = await _suppliers.LoadCatalogAsync(settings.Suppliers, null, null, cancellationToken);
+        var result = new SupplierAssignResult();
+
+        foreach (var recommendation in recommendations)
+        {
+            SupplierChoice? choice = null;
+
+            if (recommendation.SupplierSelection == SupplierSelectionModes.Manual && recommendation.SupplierId is not null)
+            {
+                if (!request.IncludeManual)
+                {
+                    // Ручной выбор сохраняется, обновляются только цена и сумма.
+                    choice = _suppliers.ChooseManual(catalog, recommendation.ProductId, recommendation.BranchId,
+                        recommendation.Quantity, recommendation.SupplierId, "ранее");
+
+                    if (choice is not null)
+                    {
+                        ApplyChoice(recommendation, choice);
+                        result.Updated++;
+                        continue;
+                    }
+                }
+            }
+
+            choice = _suppliers.Choose(catalog, recommendation.ProductId, recommendation.BranchId, recommendation.Quantity);
+            ApplyChoice(recommendation, choice);
+
+            if (choice.Selected is null)
+            {
+                result.WithoutPrice++;
+            }
+            else
+            {
+                result.Updated++;
+            }
+        }
+
+        await _db.SaveChangesAsync(cancellationToken);
+        _cache.Invalidate(CacheKeys.Recommendations);
+
+        var note = HttpContext.Audit();
+        note.Message = $"Подбор поставщиков ({SupplierAlgorithms.Title(settings.Suppliers.Algorithm)}): " +
+                       $"назначено {result.Updated}, без поставщика {result.WithoutPrice}";
+
+        if (result.WithoutPrice > 0)
+        {
+            note.Level = Models.AuditLevel.Warning;
+        }
+
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Применяет выбор к отслеживаемой рекомендации. Расчёт (jsonb) копируется,
+    /// чтобы EF Core зафиксировал изменение документа.
+    /// </summary>
+    private static void ApplyChoice(Recommendation recommendation, SupplierChoice? choice)
+    {
+        if (recommendation.Calculation is not null)
+        {
+            recommendation.Calculation = System.Text.Json.JsonSerializer.Deserialize<RecommendationCalculation>(
+                System.Text.Json.JsonSerializer.Serialize(recommendation.Calculation))!;
+        }
+
+        if (choice is null)
+        {
+            SupplierSelectionService.Clear(recommendation, string.Empty);
+            return;
+        }
+
+        SupplierSelectionService.Apply(recommendation, choice);
+    }
+
     private bool CanViewCalculation(AnalysisSettings settings) =>
         settings.CalculationVisibility != CalculationVisibilityModes.Editors
         || User.IsInRole(UserRoles.Administrator)
@@ -448,6 +755,7 @@ public class RecommendationsController : ControllerBase
         await _recommendationPreparationService.SaveRecommendationsAsync(
             prompt,
             result,
+            settings.Suppliers,
             cancellationToken);
 
         _cache.Invalidate(CacheKeys.Recommendations);

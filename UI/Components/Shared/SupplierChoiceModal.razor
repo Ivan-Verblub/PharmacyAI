@@ -1,0 +1,157 @@
+@using BlazorBootstrap
+@inject ApiClient Api
+
+@* Ручной выбор поставщика для рекомендации: сравнение предложений,
+   выбор строки, закрепление за товаром или возврат к автоподбору. *@
+
+<Modal @ref="modal"
+       Title="Выбор поставщика"
+       Size="ModalSize.ExtraLarge"
+       IsScrollable="true">
+    <BodyTemplate>
+        @if (loading)
+        {
+            <div class="text-muted">Загрузка предложений…</div>
+        }
+        else if (response is not null)
+        {
+            <div class="mb-2">
+                <div class="fw-semibold">@Title</div>
+                <div class="small text-muted">
+                    Потребность: @response.Quantity · Алгоритм: @response.AlgorithmTitle
+                </div>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(response.RecommendedReason))
+            {
+                <div class="alert alert-light border small py-2">
+                    Автоподбор: @response.RecommendedReason
+                </div>
+            }
+
+            <OffersTable Offers="response.Offers"
+                         SelectedSupplierId="@selectedSupplierId"
+                         OnSelect="OnSelect" />
+
+            <AuthorizeView Roles="Administrator,Manager">
+                <div class="d-flex flex-wrap gap-3 mt-3">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="pinSupplier" @bind="pin" />
+                        <label class="form-check-label" for="pinSupplier">Закрепить поставщика за товаром</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="pinAllBranches" disabled="@(!pin)" @bind="pinAllBranches" />
+                        <label class="form-check-label" for="pinAllBranches">для всех филиалов</label>
+                    </div>
+                </div>
+                <div class="form-text">
+                    Закреплённый поставщик выбирается при следующих расчётах вместо алгоритма.
+                    Ручной выбор сохраняется при пересчёте рекомендаций.
+                </div>
+            </AuthorizeView>
+        }
+
+        @if (errorMessage is not null)
+        {
+            <div class="alert alert-danger mt-3 mb-0">@errorMessage</div>
+        }
+    </BodyTemplate>
+    <FooterTemplate>
+        <Button Color="ButtonColor.Secondary" @onclick="HideAsync">Закрыть</Button>
+        <AuthorizeView Roles="Administrator,Manager">
+            <Button Color="ButtonColor.Secondary" Outline="true" Disabled="@(response is null || saving)" @onclick="AutoAsync"
+                    TooltipTitle="Сбросить ручной выбор и подобрать поставщика алгоритмом">
+                Автоподбор
+            </Button>
+            <Button Color="ButtonColor.Primary" Disabled="@(string.IsNullOrWhiteSpace(selectedSupplierId) || saving)" @onclick="SaveAsync">
+                Выбрать
+            </Button>
+        </AuthorizeView>
+    </FooterTemplate>
+</Modal>
+
+@code {
+    private Modal modal = default!;
+    private SupplierOffersResponse? response;
+    private string recommendationId = string.Empty;
+    private string? selectedSupplierId;
+    private bool pin;
+    private bool pinAllBranches;
+    private bool loading;
+    private bool saving;
+    private string? errorMessage;
+
+    [Parameter]
+    public string Title { get; set; } = string.Empty;
+
+    [Parameter]
+    public EventCallback OnSaved { get; set; }
+
+    public async Task ShowAsync(string id)
+    {
+        recommendationId = id;
+        response = null;
+        errorMessage = null;
+        pin = false;
+        pinAllBranches = false;
+        loading = true;
+
+        await modal.ShowAsync();
+
+        try
+        {
+            response = await Api.GetRecommendationOffersAsync(id);
+            selectedSupplierId = response.Offers.FirstOrDefault(x => x.IsSelected)?.SupplierId;
+            pin = response.Offers.Any(x => x.IsPinned && x.IsSelected);
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private Task OnSelect(SupplierOffer offer)
+    {
+        selectedSupplierId = offer.SupplierId;
+        return Task.CompletedTask;
+    }
+
+    private async Task HideAsync() => await modal.HideAsync();
+
+    private Task SaveAsync() => AssignAsync(selectedSupplierId);
+
+    private Task AutoAsync() => AssignAsync(null);
+
+    private async Task AssignAsync(string? supplierId)
+    {
+        saving = true;
+        errorMessage = null;
+
+        try
+        {
+            await Api.AssignSupplierAsync(new SupplierAssignRequest
+            {
+                RecommendationIds = [recommendationId],
+                SupplierId = supplierId,
+                Pin = supplierId is not null && pin,
+                PinAllBranches = pinAllBranches
+            });
+
+            await modal.HideAsync();
+            await OnSaved.InvokeAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+}

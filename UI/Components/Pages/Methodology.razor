@@ -157,6 +157,44 @@
     </div>
 </div>
 
+<div class="card mb-4">
+    <div class="card-header fw-semibold">4. Подбор поставщика</div>
+    <div class="card-body">
+        <p class="mb-2">
+            Для каждой рекомендации берутся действующие на дату цены активных поставщиков
+            @(s.Suppliers.PriceMaxAgeDays > 0 ? $"(не старше {s.Suppliers.PriceMaxAgeDays} дн.)" : "")
+            и рассчитывается количество к заказу у каждого поставщика.
+        </p>
+        <div class="calc-formula">Qп = max(Q, партия);  Qп = ⌈Qп / кратность⌉ × кратность;  Сумма = Qп × Цена</div>
+
+        <p class="mb-2 mt-3">
+            Порядок выбора: ручной выбор в рекомендации → поставщик, закреплённый за товаром (для филиала или всех филиалов) →
+            алгоритм «@SupplierAlgorithms.Title(s.Suppliers.Algorithm)».
+        </p>
+        <ul class="small mb-2">
+            <li><b>По приоритету</b> — наивысший приоритет (1 — главный), при равенстве — меньшая цена.</li>
+            <li><b>По минимальной цене</b> — минимальная цена за базовую единицу.</li>
+            <li><b>Приоритет с допуском</b> — приоритетный поставщик, если Цена ≤ Цmin × (1 + @Num(s.Suppliers.PriceTolerancePercent) %), иначе — самый дешёвый.</li>
+            <li><b>По сроку поставки</b> — наименьший срок, при равенстве — меньшая цена.</li>
+            <li><b>Взвешенная оценка</b> — минимум оценки S:</li>
+        </ul>
+        <div class="calc-formula">S = @Num(s.Suppliers.PriceWeight)·Ц/Цmin + @Num(s.Suppliers.DeliveryWeight)·(С+1)/(Сmin+1) + @Num(s.Suppliers.PriorityWeight)·Р/Рmin</div>
+        <ul class="small mt-2 mb-0">
+            <li>Ц — цена, С — срок поставки в днях, Р — ранг приоритета (обычный поставщик получает последний ранг).</li>
+            @if (s.Suppliers.OnlyPrioritySuppliers)
+            {
+                <li>Учитываются только приоритетные поставщики.</li>
+            }
+            @if (s.Suppliers.RequireAvailability)
+            {
+                <li>Предложения, где наличие у поставщика меньше количества к заказу, не участвуют в подборе.</li>
+            }
+            <li>Переплата = (Цена − Цmin) × Qп показывается в анализе закупок и в окне выбора поставщика.</li>
+            <li>Шаг «Поставщик» добавляется в пошаговый расчёт рекомендации («Формула»).</li>
+        </ul>
+    </div>
+</div>
+
 @code {
     private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
     private IntegrationSettings s = new();

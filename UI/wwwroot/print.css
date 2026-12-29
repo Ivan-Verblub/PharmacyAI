@@ -1,0 +1,236 @@
+/* Печатные формы закупок. Всегда светлое оформление, независимо от темы приложения. */
+
+.print-shell {
+    min-height: 100vh;
+    background: #e9ecef;
+    color: #111;
+    font-family: "Montserrat", Arial, sans-serif;
+    padding-bottom: 2rem;
+}
+
+.print-toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.6rem 1rem;
+    background: #fff;
+    border-bottom: 1px solid #dee2e6;
+}
+
+.print-sheet {
+    max-width: 210mm;
+    margin: 1rem auto;
+    padding: 14mm 12mm;
+    background: #fff;
+    color: #111;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+    font-size: 10.5pt;
+    line-height: 1.35;
+}
+
+.print-sheet.print-landscape {
+    max-width: 297mm;
+}
+
+.print-title {
+    font-size: 15pt;
+    font-weight: 600;
+    margin: 0 0 0.6rem;
+}
+
+.print-subtitle {
+    color: #555;
+    margin-bottom: 0.8rem;
+}
+
+.print-h2 {
+    font-size: 11.5pt;
+    font-weight: 600;
+    margin: 1rem 0 0.4rem;
+}
+
+.print-requisites {
+    width: 100%;
+    margin-bottom: 0.8rem;
+}
+
+.print-requisites th {
+    width: 7rem;
+    padding: 0.15rem 0.5rem 0.15rem 0;
+    font-weight: 500;
+    vertical-align: top;
+    color: #444;
+}
+
+.print-requisites td {
+    padding: 0.15rem 0;
+}
+
+.print-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.print-table th,
+.print-table td {
+    border: 1px solid #333;
+    padding: 0.2rem 0.35rem;
+    vertical-align: top;
+    color: #111;
+    background: #fff;
+}
+
+.print-table thead th {
+    background: #f1f3f5;
+    font-weight: 600;
+    text-align: center;
+}
+
+.print-table tfoot td {
+    font-weight: 600;
+}
+
+.print-table .num {
+    text-align: right;
+    white-space: nowrap;
+}
+
+.print-table .print-group td {
+    background: #f8f9fa;
+    font-weight: 600;
+}
+
+.print-table-small {
+    font-size: 8.5pt;
+}
+
+.print-muted {
+    color: #666;
+    font-size: 0.9em;
+}
+
+.print-total {
+    margin: 0.6rem 0 0;
+}
+
+.print-warning {
+    display: block;
+    color: #8a5a00;
+    font-weight: 600;
+}
+
+.print-note {
+    border: 1px solid #e0b252;
+    background: #fff8e6;
+    color: #5c4200;
+    padding: 0.4rem 0.6rem;
+    margin-bottom: 0.8rem;
+}
+
+.print-kpi {
+    width: 100%;
+    margin-bottom: 0.8rem;
+    border-collapse: separate;
+    border-spacing: 0.4rem 0;
+}
+
+.print-kpi td {
+    border: 1px solid #ced4da;
+    padding: 0.35rem 0.5rem;
+}
+
+.print-kpi span {
+    display: block;
+    color: #666;
+    font-size: 8.5pt;
+}
+
+.print-kpi strong {
+    font-size: 11pt;
+}
+
+.print-signatures {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-top: 2rem;
+}
+
+@media (max-width: 767.98px) {
+    .print-sheet {
+        margin: 0.5rem;
+        padding: 1rem 0.75rem;
+        overflow-x: auto;
+    }
+}
+
+@page {
+    size: A4;
+    margin: 10mm;
+}
+
+@page landscape {
+    size: A4 landscape;
+    margin: 8mm;
+}
+
+@media print {
+
+    html, body, .print-shell {
+        background: #fff !important;
+        color: #111 !important;
+    }
+
+    .print-toolbar,
+    .mobile-topbar,
+    #blazor-error-ui,
+    #components-reconnect-modal {
+        display: none !important;
+    }
+
+    .print-sheet {
+        max-width: none;
+        margin: 0;
+        padding: 0;
+        box-shadow: none;
+        page-break-after: always;
+        break-after: page;
+    }
+
+    .print-sheet.print-landscape {
+        page: landscape;
+    }
+
+    .print-sheet:last-of-type {
+        page-break-after: auto;
+        break-after: auto;
+    }
+
+    .print-table thead {
+        display: table-header-group;
+    }
+
+    .print-table tr {
+        break-inside: avoid;
+    }
+}
+
+/* Заголовки форм не наследуют оформление приложения (цвет темы, прописные буквы). */
+.print-sheet h1,
+.print-sheet h2,
+.print-sheet .print-title,
+.print-sheet .print-h2 {
+    color: #111 !important;
+    text-transform: none !important;
+    letter-spacing: normal !important;
+    font-family: "Montserrat", Arial, sans-serif;
+    background: none !important;
+    border: 0 !important;
+    padding: 0 !important;
+}

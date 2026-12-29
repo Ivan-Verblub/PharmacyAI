@@ -31,6 +31,27 @@ namespace DataAPI.Models
         public DateTime? PurchaseTo { get; set; }
         public string PurchasePeriod { get; set; } = string.Empty;
 
+        /// <summary>Поставщик, у которого планируется закупка.</summary>
+        public string? SupplierId { get; set; }
+
+        /// <summary>Цена поставщика за базовую единицу на момент выбора.</summary>
+        public decimal? SupplierPrice { get; set; }
+
+        /// <summary>Количество к заказу у поставщика с учётом его минимальной партии и кратности.</summary>
+        public int SupplierQuantity { get; set; }
+
+        /// <summary>Сумма закупки у поставщика.</summary>
+        public decimal? SupplierAmount { get; set; }
+
+        /// <summary>Минимальная цена среди действующих предложений (для анализа переплаты).</summary>
+        public decimal? BestPrice { get; set; }
+
+        /// <summary>None | Auto | Pinned | Manual — см. <see cref="SupplierSelectionModes"/>.</summary>
+        public string SupplierSelection { get; set; } = SupplierSelectionModes.None;
+
+        /// <summary>Пояснение выбора поставщика.</summary>
+        public string SupplierReason { get; set; } = string.Empty;
+
         /// <summary>
         /// Пошаговый расчёт с формулами. В списках не передаётся — выдаётся отдельным запросом
         /// с учётом настройки видимости расчёта.
@@ -90,6 +111,8 @@ namespace DataAPI.Models
         public int TotalQuantity { get; set; }
         public int CalculatedQuantity { get; set; }
         public int MinAppliedPositions { get; set; }
+        public decimal Amount { get; set; }
+        public int WithoutSupplier { get; set; }
     }
 
     public static class PurchasePeriods

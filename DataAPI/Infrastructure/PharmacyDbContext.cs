@@ -35,6 +35,9 @@ public class PharmacyDbContext : DbContext
     public DbSet<ProductGroup> ProductGroups => Set<ProductGroup>();
     public DbSet<ProductCategory> ProductCategories => Set<ProductCategory>();
     public DbSet<SalesAnomalyMark> SalesAnomalyMarks => Set<SalesAnomalyMark>();
+    public DbSet<Supplier> Suppliers => Set<Supplier>();
+    public DbSet<SupplierPrice> SupplierPrices => Set<SupplierPrice>();
+    public DbSet<ProductSupplier> ProductSuppliers => Set<ProductSupplier>();
 
     public DbSet<Organization> Organizations => Set<Organization>();
     public DbSet<OrganizationContact> OrganizationContacts => Set<OrganizationContact>();
@@ -70,6 +73,20 @@ public class PharmacyDbContext : DbContext
         ConfigureTenantEntity<ProductGroup>(modelBuilder, "product_groups");
         ConfigureTenantEntity<ProductCategory>(modelBuilder, "product_categories");
         ConfigureTenantEntity<SalesAnomalyMark>(modelBuilder, "sales_anomaly_marks");
+        ConfigureTenantEntity<Supplier>(modelBuilder, "suppliers");
+        ConfigureTenantEntity<SupplierPrice>(modelBuilder, "supplier_prices");
+        ConfigureTenantEntity<ProductSupplier>(modelBuilder, "product_suppliers");
+
+        modelBuilder.Entity<Supplier>(e =>
+        {
+            e.Property(x => x.MinOrderAmount).HasColumnType("numeric(18,2)");
+            e.Ignore(x => x.IsPriority);
+        });
+
+        modelBuilder.Entity<SupplierPrice>(e =>
+        {
+            e.Property(x => x.Price).HasColumnType("numeric(18,2)");
+        });
 
         modelBuilder.Entity<Product>(e =>
         {
@@ -79,6 +96,10 @@ public class PharmacyDbContext : DbContext
         // Пошаговый расчёт хранится документом jsonb.
         modelBuilder.Entity<Recommendation>(e =>
         {
+            e.Property(x => x.SupplierPrice).HasColumnType("numeric(18,2)");
+            e.Property(x => x.SupplierAmount).HasColumnType("numeric(18,2)");
+            e.Property(x => x.BestPrice).HasColumnType("numeric(18,2)");
+
             e.Property(x => x.Calculation)
                 .HasColumnType("jsonb")
                 .HasConversion(
