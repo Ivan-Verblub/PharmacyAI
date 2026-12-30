@@ -16,6 +16,7 @@
     <li>Колонка «Поставщик» показывает выбранного поставщика, цену и сумму. Щелчок по ней открывает сравнение предложений: можно выбрать поставщика вручную и закрепить его за товаром.</li>
     <li>Выделите строки и выберите поставщика в панели «Поставщик для выбранных», чтобы назначить его сразу нескольким позициям. «Подобрать поставщиков» пересчитывает выбор по алгоритму из настроек.</li>
     <li>Печатные формы заказа, сводной ведомости и анализа закупок открываются кнопкой «Печатные формы».</li>
+    <li>«Создать заказы» формирует документы «Заказ поставщику» по выделенным строкам (или по всем строкам фильтра, если ничего не выделено). Номер заказа показывается под поставщиком; фильтр «Заказ» отделяет оформленные позиции.</li>
     <li>Наблюдатель видит данные без права изменения.</li>
 </PageHint>
 
@@ -53,6 +54,15 @@
             </select>
         </div>
 
+        <div style="min-width: 160px;">
+            <label class="form-label">Заказ</label>
+            <select class="form-select" value="@orderedFilter" @onchange="OnOrderedFilterChangedAsync">
+                <option value="">Все</option>
+                <option value="no">Не в заказе</option>
+                <option value="yes">В заказе</option>
+            </select>
+        </div>
+
         <div style="min-width: 200px;">
             <label class="form-label">Категория</label>
             <select class="form-select" value="@selectedCategoryId" @onchange="OnCategorySelectedAsync">
@@ -84,6 +94,10 @@
 {
     <div class="alert alert-success">
         @infoMessage
+        @if (showOrdersLink)
+        {
+            <a class="alert-link ms-1" href="purchase-orders?status=Draft">Открыть черновики заказов</a>
+        }
     </div>
 }
 
@@ -120,7 +134,12 @@
                         TooltipTitle="Подобрать поставщиков по алгоритму из настроек; ручной выбор сохраняется">
                     Подобрать поставщиков
                 </Button>
+                <Button Color="ButtonColor.Success" Size="ButtonSize.Small" Disabled="busy" @onclick="CreateOrdersAsync"
+                        TooltipTitle="Создать заказы поставщикам по выделенным строкам или по текущему фильтру">
+                    Создать заказы@(SelectedIds.Count > 0 ? $" ({SelectedIds.Count})" : string.Empty)
+                </Button>
             </AuthorizeView>
+            <a class="btn btn-sm btn-outline-primary" href="purchase-orders">Заказы</a>
             <a class="btn btn-sm btn-primary" href="@PrintFormsHref">Печатные формы</a>
         </div>
     </div>
@@ -288,7 +307,8 @@
                 Width = 2,
                 WrapMode = CellWrapMode.Wrap,
                 ValueSelector = recommendation => recommendation.SupplierId,
-                CellTemplate = recommendation => @<button type="button"
+                CellTemplate = recommendation => @<div>
+                <button type="button"
                         class="btn btn-link btn-sm p-0 text-start text-decoration-none"
                         title="@recommendation.SupplierReason"
                         @onclick="() => OpenSupplierAsync(recommendation)"
@@ -306,6 +326,16 @@
                         </span>
                     }
                 </button>
+                @if (recommendation.PurchaseOrderId is not null)
+                {
+                    <a class="badge text-bg-info text-decoration-none d-inline-block mt-1"
+                       href="@($"purchase-orders/{recommendation.PurchaseOrderId}")"
+                       @onclick:stopPropagation="true"
+                       title="Позиция включена в заказ поставщику">
+                        @PurchaseOrder.FormatNumber(recommendation.PurchaseOrderNumber ?? 0)
+                    </a>
+                }
+                </div>
             },
 
             new EntityColumn<Recommendation>
@@ -315,13 +345,13 @@
                 Width = 1,
                 WrapMode = CellWrapMode.Wrap,
                 ValueSelector = recommendation => recommendation.SupplierAmount,
-                CellTemplate = recommendation => @<span class="text-nowrap" title="@(recommendation.HasOverpay ? $"Лучшая цена {Money(recommendation.BestPrice ?? 0)}" : "")">
-                    @(recommendation.SupplierAmount is { } amount ? Money(amount) : "—")
+                CellTemplate = recommendation => @<div title="@(recommendation.HasOverpay ? $"Лучшая цена {Money(recommendation.BestPrice ?? 0)}" : "")">
+                    <span class="text-nowrap">@(recommendation.SupplierAmount is { } amount ? Money(amount) : "—")</span>
                     @if (recommendation.HasOverpay)
                     {
-                        <span class="badge bg-warning text-dark d-inline-block">дороже</span>
+                        <div><span class="badge bg-warning text-dark mt-1">дороже</span></div>
                     }
-                </span>
+                </div>
             },
 
             new EntityColumn<Recommendation>
@@ -519,7 +549,8 @@
                 {
                     ["groupId"] = selectedGroupId,
                     ["categoryId"] = selectedCategoryId,
-                    ["supplierId"] = selectedSupplierId
+                    ["supplierId"] = selectedSupplierId,
+                    ["ordered"] = orderedFilter
                 });
 
             SelectedIds = [];
@@ -678,6 +709,47 @@
             infoMessage = AssignMessage(result);
             bulkSupplierId = string.Empty;
             bulkPin = false;
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private string orderedFilter = string.Empty;
+    private bool showOrdersLink;
+
+    private async Task OnOrderedFilterChangedAsync(ChangeEventArgs e)
+    {
+        orderedFilter = e.Value?.ToString() ?? string.Empty;
+        page = 1;
+        await LoadAsync();
+    }
+
+    private async Task CreateOrdersAsync()
+    {
+        busy = true;
+        infoMessage = null;
+        errorMessage = null;
+
+        try
+        {
+            var request = new CreateOrdersFromRecommendationsRequest
+            {
+                RecommendationIds = SelectedIds.ToList(),
+                BranchId = string.IsNullOrWhiteSpace(selectedBranchId) ? null : selectedBranchId,
+                SupplierId = string.IsNullOrWhiteSpace(selectedSupplierId) || selectedSupplierId == "none" ? null : selectedSupplierId,
+                GroupId = string.IsNullOrWhiteSpace(selectedGroupId) ? null : selectedGroupId
+            };
+
+            var result = await Api.CreateOrdersFromRecommendationsAsync(request);
+            await LoadAsync();
+            infoMessage = PurchaseOrders.DescribeResult(result);
+            showOrdersLink = result.Orders.Count > 0;
         }
         catch (HttpRequestException ex)
         {

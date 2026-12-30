@@ -22,19 +22,43 @@ public class ReportsController : ControllerBase
     private readonly IDataCache _cache;
     private readonly ITenantContext _tenant;
     private readonly PurchaseReportService _purchases;
+    private readonly SeasonalityService _seasonality;
+    private readonly OrganizationSettingsStore _settings;
 
     public ReportsController(
         PharmacyDbContext db,
         SalesReportService reports,
         IDataCache cache,
         ITenantContext tenant,
-        PurchaseReportService purchases)
+        PurchaseReportService purchases,
+        SeasonalityService seasonality,
+        OrganizationSettingsStore settings)
     {
         _purchases = purchases;
+        _seasonality = seasonality;
+        _settings = settings;
         _db = db;
         _reports = reports;
         _cache = cache;
         _tenant = tenant;
+    }
+
+    /// <summary>Годовые профили сезонности товаров (индексы месяцев) по настройкам организации.</summary>
+    [HttpGet("seasonality")]
+    public async Task<ActionResult<SeasonalityReport>> Seasonality(
+        [FromQuery] string? groupId = null,
+        [FromQuery] string? search = null,
+        [FromQuery] int? historyYears = null,
+        CancellationToken cancellationToken = default)
+    {
+        var settings = (await _settings.LoadAsync(cancellationToken)).Seasonality;
+
+        if (historyYears is >= 1 and <= 5)
+        {
+            settings.HistoryYears = historyYears.Value;
+        }
+
+        return Ok(await _seasonality.BuildReportAsync(settings, groupId, search, cancellationToken));
     }
 
     /// <summary>

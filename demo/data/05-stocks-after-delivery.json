@@ -1,0 +1,24 @@
+{
+  "format": "PharmacyAI.Exchange",
+  "version": 1,
+  "source": "1С:Розница (демо)",
+  "sections": {
+    "stocks": {
+      "mode": "Merge",
+      "items": [
+        {
+          "id": "s-10",
+          "productId": "p-theraflu",
+          "branchId": "branch-main",
+          "quantity": 40
+        },
+        {
+          "id": "s-1",
+          "productId": "p-paracetamol",
+          "branchId": "branch-main",
+          "quantity": 120
+        }
+      ]
+    }
+  }
+}

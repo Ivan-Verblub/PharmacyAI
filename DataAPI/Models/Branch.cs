@@ -16,5 +16,8 @@ namespace DataAPI.Models
         public string Name { get; set; } = string.Empty;
         public string Address { get; set; } = string.Empty;
         public bool IsActive { get; set; } = true;
+
+        /// <summary>GLN точки доставки (для заказов через ЭДО).</summary>
+        public string Gln { get; set; } = string.Empty;
     }
 }

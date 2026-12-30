@@ -15,6 +15,7 @@
     <li>«Заказ поставщику» печатается отдельным листом на каждого поставщика с реквизитами, артикулами и итогом. Кнопка «Заказ» в строке поставщика открывает заказ только ему.</li>
     <li>«Сводная ведомость» показывает итоги по поставщикам и филиалам, «Анализ закупок» — лучшую цену, переплату и причину выбора по каждой позиции.</li>
     <li>Формы открываются в новой вкладке. Нажмите «Печать» или Ctrl+P; можно сохранить в PDF. Формы печатаются в светлом оформлении при любой теме.</li>
+    <li>Печатная форма здесь — предварительная. «Создать заказы по отбору» оформляет документы «Заказ поставщику» с номером и статусом: их можно отправить поставщику и учитывать как товар в пути.</li>
     <li>Предупреждение «ниже минимального заказа» значит, что сумма заказа меньше минимальной суммы из карточки поставщика.</li>
 </PageHint>
 
@@ -62,7 +63,18 @@
         <a class="btn btn-outline-secondary" target="_blank" href="@PrintHref("order", null)">Заказы поставщикам</a>
         <a class="btn btn-outline-secondary" target="_blank" href="@PrintHref("summary", null)">Сводная ведомость</a>
         <a class="btn btn-outline-secondary" target="_blank" href="@PrintHref("analysis", null)">Анализ закупок</a>
+        <AuthorizeView Roles="Administrator,Manager">
+            <Button Color="ButtonColor.Success" Disabled="@creatingOrders" @onclick="CreateOrdersAsync">Создать заказы по отбору</Button>
+        </AuthorizeView>
     </div>
+
+    @if (ordersMessage is not null)
+    {
+        <div class="alert alert-success">
+            @ordersMessage
+            <a class="alert-link ms-1" href="purchase-orders?status=Draft">Перейти к заказам</a>
+        </div>
+    }
 
     <div class="summary-tiles mb-3">
         <div class="summary-tile">
@@ -296,5 +308,35 @@
         }
 
         return quote + value.Replace("\"", "\"\"") + quote;
+    }
+
+    private bool creatingOrders;
+    private string? ordersMessage;
+
+    private async Task CreateOrdersAsync()
+    {
+        creatingOrders = true;
+        ordersMessage = null;
+        errorMessage = null;
+
+        try
+        {
+            var result = await Api.CreateOrdersFromRecommendationsAsync(new CreateOrdersFromRecommendationsRequest
+            {
+                BranchId = string.IsNullOrWhiteSpace(branchId) ? null : branchId,
+                GroupId = string.IsNullOrWhiteSpace(groupId) ? null : groupId,
+                SupplierId = string.IsNullOrWhiteSpace(supplierId) || supplierId == "none" ? null : supplierId
+            });
+
+            ordersMessage = PurchaseOrders.DescribeResult(result);
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            creatingOrders = false;
+        }
     }
 }

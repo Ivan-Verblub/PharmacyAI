@@ -262,6 +262,19 @@
             <label class="form-label">Адрес</label>
             <input class="form-control" @bind="supplier.Address" />
         </div>
+        <div class="col-md-6">
+            <label class="form-label">Способ отправки заказа</label>
+            <select class="form-select" @bind="supplier.OrderChannel">
+                <option value="Email">Электронная почта (PDF/Excel)</option>
+                <option value="Edi">ЭДО (XML ORDERS)</option>
+                <option value="Manual">Вручную (печать, телефон)</option>
+            </select>
+        </div>
+        <div class="col-md-6">
+            <label class="form-label">GLN поставщика</label>
+            <input class="form-control" inputmode="numeric" maxlength="13" @bind="supplier.Gln" />
+            <div class="form-text">13 цифр, нужен для отправки через ЭДО.</div>
+        </div>
         <div class="col-12">
             <label class="form-label">Комментарий</label>
             <textarea class="form-control" rows="2" @bind="supplier.Comment"></textarea>
@@ -356,6 +369,8 @@
             Phone = supplier.Phone,
             Email = supplier.Email,
             Address = supplier.Address,
+            Gln = supplier.Gln,
+            OrderChannel = supplier.OrderChannel,
             Comment = supplier.Comment,
             IsActive = supplier.IsActive
         };

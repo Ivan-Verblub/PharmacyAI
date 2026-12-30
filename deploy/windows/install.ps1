@@ -378,6 +378,30 @@ try {
         throw ("Исходники в $SourceDir устарели: нет " + $(if ($missing) { ($missing -join ', ') } else { 'поддержки запуска как служба Windows' }) +
             ". Запустите install.cmd из полного архива проекта или укажите ветку: -Branch feature/multiuser-analytics.")
     }
+    # Файлы, удалённые из проекта в прежних версиях. Если новый архив распакован поверх старой папки,
+    # они остаются на диске, попадают в сборку и ломают её (например, FileImportReader.cs).
+    $obsoleteFiles = @(
+        'DataAPI\Infrastructure\RavenDbOptions.cs',
+        'DataAPI\Infrastructure\RavenDbService.cs',
+        'DataAPI\Services\DataMigrationService.cs',
+        'DataAPI\Services\FileImportReader.cs',
+        'DataAPI\Services\IntegrationSettingsStore.cs',
+        'UI\Components\Shared\ImportSettingsCard.razor'
+    )
+    foreach ($relative in $obsoleteFiles) {
+        $path = Join-Path $SourceDir $relative
+        if (Test-Path $path) {
+            Remove-Item $path -Force
+            Write-Warn "Удалён файл прежней версии: $relative (архив распакован поверх старой папки)."
+        }
+    }
+    # Старые результаты сборки тоже могут мешать: очищаем obj и bin проектов.
+    foreach ($project in @('DataAPI', 'UI', 'AdminPanel')) {
+        foreach ($dir in @('obj', 'bin')) {
+            $path = Join-Path $SourceDir "$project\$dir"
+            if (Test-Path $path) { Remove-Item $path -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    }
     Write-Ok "Исходники: $SourceDir"
 
     # -----------------------------------------------------------------------

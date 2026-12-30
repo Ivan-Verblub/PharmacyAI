@@ -196,7 +196,8 @@ public class DatabaseInitializer
             ("code", "text NOT NULL DEFAULT ''"),
             ("name", "text NOT NULL DEFAULT ''"),
             ("address", "text NOT NULL DEFAULT ''"),
-            ("is_active", "boolean NOT NULL DEFAULT true")
+            ("is_active", "boolean NOT NULL DEFAULT true"),
+            ("gln", "text NOT NULL DEFAULT ''")
         ]),
 
         new("products",
@@ -294,7 +295,9 @@ public class DatabaseInitializer
             ("supplier_amount", "numeric(18,2) NULL"),
             ("best_price", "numeric(18,2) NULL"),
             ("supplier_selection", "text NOT NULL DEFAULT 'None'"),
-            ("supplier_reason", "text NOT NULL DEFAULT ''")
+            ("supplier_reason", "text NOT NULL DEFAULT ''"),
+            ("purchase_order_id", "text NULL"),
+            ("purchase_order_number", "integer NULL")
         ]),
 
         // Поставщики организации (priority: 0 — обычный, 1.. — приоритетный).
@@ -312,7 +315,9 @@ public class DatabaseInitializer
             ("email", "text NOT NULL DEFAULT ''"),
             ("address", "text NOT NULL DEFAULT ''"),
             ("comment", "text NOT NULL DEFAULT ''"),
-            ("is_active", "boolean NOT NULL DEFAULT true")
+            ("is_active", "boolean NOT NULL DEFAULT true"),
+            ("gln", "text NOT NULL DEFAULT ''"),
+            ("order_channel", "text NOT NULL DEFAULT 'Email'")
         ],
         Constraints:
         [
@@ -351,6 +356,52 @@ public class DatabaseInitializer
             ("comment", "text NOT NULL DEFAULT ''"),
             ("created_by", "text NOT NULL DEFAULT ''"),
             ("created_at", $"timestamp without time zone NOT NULL DEFAULT {UtcNow}")
+        ]),
+
+        // Заказы поставщикам (документ со статусами) и их строки.
+        new("purchase_orders",
+        [
+            ("id", "text NOT NULL"),
+            ("number", "integer NOT NULL"),
+            ("date", "timestamp without time zone NOT NULL"),
+            ("supplier_id", "text NOT NULL"),
+            ("branch_id", $"text NOT NULL DEFAULT '{Branch.DefaultId}'"),
+            ("status", "text NOT NULL DEFAULT 'Draft'"),
+            ("expected_date", "timestamp without time zone NULL"),
+            ("sent_at", "timestamp without time zone NULL"),
+            ("sent_via", "text NOT NULL DEFAULT ''"),
+            ("sent_to", "text NOT NULL DEFAULT ''"),
+            ("received_at", "timestamp without time zone NULL"),
+            ("comment", "text NOT NULL DEFAULT ''"),
+            ("amount", "numeric(18,2) NOT NULL DEFAULT 0"),
+            ("lines_count", "integer NOT NULL DEFAULT 0"),
+            ("created_by", "text NOT NULL DEFAULT ''"),
+            ("created_at", $"timestamp without time zone NOT NULL DEFAULT {UtcNow}"),
+            ("updated_at", $"timestamp without time zone NOT NULL DEFAULT {UtcNow}"),
+            ("history", "jsonb NOT NULL DEFAULT '[]'::jsonb")
+        ],
+        Constraints:
+        [
+            "CONSTRAINT ck_purchase_orders_status CHECK (status IN ('Draft', 'Sent', 'InTransit', 'Received', 'Cancelled'))"
+        ]),
+
+        new("purchase_order_lines",
+        [
+            ("id", "text NOT NULL"),
+            ("order_id", "text NOT NULL"),
+            ("line_number", "integer NOT NULL DEFAULT 0"),
+            ("product_id", "text NOT NULL"),
+            ("supplier_product_code", "text NOT NULL DEFAULT ''"),
+            ("quantity", "integer NOT NULL DEFAULT 0"),
+            ("received_quantity", "integer NOT NULL DEFAULT 0"),
+            ("price", "numeric(18,2) NOT NULL DEFAULT 0"),
+            ("amount", "numeric(18,2) NOT NULL DEFAULT 0"),
+            ("recommendation_id", "text NULL"),
+            ("comment", "text NOT NULL DEFAULT ''")
+        ],
+        Constraints:
+        [
+            "CONSTRAINT ck_purchase_order_lines_quantity CHECK (quantity >= 0 AND received_quantity >= 0)"
         ])
     ];
 
@@ -427,6 +478,14 @@ public class DatabaseInitializer
         new("ix_supplier_prices_org_valid_to", "supplier_prices", "(organization_id, valid_to) WHERE valid_to IS NOT NULL"),
         new("ux_product_suppliers_org_product_branch", "product_suppliers", "(organization_id, product_id, branch_id)", Unique: true),
         new("ix_product_suppliers_org_supplier", "product_suppliers", "(organization_id, supplier_id)"),
+        new("ux_purchase_orders_org_number", "purchase_orders", "(organization_id, number)", Unique: true),
+        new("ix_purchase_orders_org_status", "purchase_orders", "(organization_id, status, date DESC)"),
+        new("ix_purchase_orders_org_supplier", "purchase_orders", "(organization_id, supplier_id, date DESC)"),
+        new("ix_purchase_orders_org_branch", "purchase_orders", "(organization_id, branch_id, date DESC)"),
+        new("ix_purchase_orders_open", "purchase_orders", "(organization_id, branch_id, expected_date) WHERE status IN ('Sent', 'InTransit')"),
+        new("ix_purchase_order_lines_org_order", "purchase_order_lines", "(organization_id, order_id, line_number)"),
+        new("ix_purchase_order_lines_org_product", "purchase_order_lines", "(organization_id, product_id)"),
+        new("ix_recommendations_org_order", "recommendations", "(organization_id, purchase_order_id) WHERE purchase_order_id IS NOT NULL"),
         new("ix_suppliers_name_trgm", "suppliers", "USING gin (name gin_trgm_ops)", RequiresTrigram: true),
 
         // Поиск по подстроке (ILIKE '%...%') — только при наличии pg_trgm.

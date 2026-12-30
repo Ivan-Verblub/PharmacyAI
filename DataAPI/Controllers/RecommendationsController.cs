@@ -69,6 +69,7 @@ public class RecommendationsController : ControllerBase
         [FromQuery] string? groupId = null,
         [FromQuery] string? categoryId = null,
         [FromQuery] string? supplierId = null,
+        [FromQuery] string? ordered = null,
         CancellationToken cancellationToken = default)
     {
         (page, pageSize) = QueryHelpers.NormalizePaging(page, pageSize);
@@ -79,7 +80,7 @@ public class RecommendationsController : ControllerBase
             CacheKeys.Recommendations,
             page,
             pageSize,
-            $"{productId}|branch={branchId}|group={groupId}|category={categoryId}|supplier={supplierId}",
+            $"{productId}|branch={branchId}|group={groupId}|category={categoryId}|supplier={supplierId}|ordered={ordered}",
             sortBy,
             sortDescending);
 
@@ -98,6 +99,16 @@ public class RecommendationsController : ControllerBase
         if (!string.IsNullOrWhiteSpace(branchId))
         {
             query = query.Where(x => x.BranchId == branchId);
+        }
+
+        // Отбор по включению в заказы поставщикам: yes — в заказе, no — не заказано.
+        if (ordered == "yes")
+        {
+            query = query.Where(x => x.PurchaseOrderId != null);
+        }
+        else if (ordered == "no")
+        {
+            query = query.Where(x => x.PurchaseOrderId == null);
         }
 
         if (!string.IsNullOrWhiteSpace(groupId))
@@ -745,7 +756,7 @@ public class RecommendationsController : ControllerBase
         var settings = await _settingsStore.LoadAsync(cancellationToken);
 
         var prompt = await _recommendationPreparationService
-            .BuildPromptAsync(request, settings.Analysis, settings.Anomalies, cancellationToken);
+            .BuildPromptAsync(request, settings, cancellationToken);
 
         var progress = new Progress<int>();
 

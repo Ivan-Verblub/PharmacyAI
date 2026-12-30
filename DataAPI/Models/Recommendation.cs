@@ -52,6 +52,12 @@ namespace DataAPI.Models
         /// <summary>Пояснение выбора поставщика.</summary>
         public string SupplierReason { get; set; } = string.Empty;
 
+        /// <summary>Заказ поставщику, в который включена рекомендация.</summary>
+        public string? PurchaseOrderId { get; set; }
+
+        /// <summary>Номер заказа поставщику (для отображения).</summary>
+        public int? PurchaseOrderNumber { get; set; }
+
         /// <summary>
         /// Пошаговый расчёт с формулами. В списках не передаётся — выдаётся отдельным запросом
         /// с учётом настройки видимости расчёта.

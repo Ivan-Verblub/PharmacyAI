@@ -1,0 +1,176 @@
+@page "/settings/smtp"
+@inject AdminApi Api
+
+<PageTitle>Почта — Админ-панель</PageTitle>
+
+<h1>Почта</h1>
+
+<PageHint Summary="SMTP-сервер для отправки заказов поставщикам по электронной почте, общий для всех организаций.">
+    <li>Укажите сервер, порт и защиту: 587 — STARTTLS, 465 — SSL при подключении, 25 — обычно без шифрования. «Авто» выбирает по порту.</li>
+    <li>Адрес отправителя должен быть разрешён на сервере (для Яндекса и Mail.ru — тот же ящик, что и логин; нужен пароль приложения).</li>
+    <li>Пароль не показывается после сохранения. Оставьте поле пустым, чтобы сохранить прежний пароль.</li>
+    <li>«Проверить» отправляет тестовое письмо с текущими значениями формы без сохранения. Шаблон письма, Reply-To и копии настраиваются в каждой организации в «Настройки» → «Заказы поставщикам».</li>
+</PageHint>
+
+@if (errorMessage is not null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+@if (savedMessage is not null)
+{
+    <div class="alert alert-success">@savedMessage</div>
+}
+
+@if (settings is null)
+{
+    <div class="text-muted">Загрузка...</div>
+}
+else
+{
+    <div class="card" style="max-width: 46rem;">
+        <div class="card-header">SMTP-сервер</div>
+
+        <div class="card-body">
+            <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" id="smtpEnabled" @bind="settings.Enabled" />
+                <label class="form-check-label" for="smtpEnabled">Отправка почты включена</label>
+            </div>
+
+            <div class="row g-3">
+                <div class="col-md-8">
+                    <label class="form-label">Сервер</label>
+                    <input class="form-control" @bind="settings.Host" placeholder="smtp.yandex.ru" />
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label">Порт</label>
+                    <input class="form-control" type="number" min="1" max="65535" @bind="settings.Port" />
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label">Защита соединения</label>
+                    <select class="form-select" @bind="settings.Security">
+                        <option value="Auto">Авто (по порту)</option>
+                        <option value="StartTls">STARTTLS</option>
+                        <option value="SslOnConnect">SSL/TLS при подключении</option>
+                        <option value="None">Без шифрования</option>
+                    </select>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label">Таймаут, секунд</label>
+                    <input class="form-control" type="number" min="5" max="300" @bind="settings.TimeoutSeconds" />
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label">Логин</label>
+                    <input class="form-control" @bind="settings.UserName" autocomplete="off" />
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label">Пароль</label>
+                    <input class="form-control" type="password" @bind="settings.Password" autocomplete="new-password"
+                           placeholder="@(settings.HasPassword ? "сохранён — оставьте пустым" : string.Empty)" />
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label">Адрес отправителя</label>
+                    <input class="form-control" type="email" @bind="settings.FromAddress" placeholder="orders@apteka.ru" />
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label">Имя отправителя</label>
+                    <input class="form-control" @bind="settings.FromName" placeholder="по умолчанию — адрес отправителя" />
+                </div>
+            </div>
+
+            <hr />
+
+            <label class="form-label">Тестовое письмо</label>
+            <div class="input-group" style="max-width: 30rem;">
+                <input class="form-control" type="email" @bind="testTo" placeholder="кому" />
+                <button class="btn btn-outline-primary" type="button" disabled="@(testing || string.IsNullOrWhiteSpace(testTo))" @onclick="TestAsync">
+                    @(testing ? "Отправка…" : "Проверить")
+                </button>
+            </div>
+        </div>
+
+        <div class="card-footer d-flex justify-content-end gap-2">
+            <button class="btn btn-secondary" disabled="@saving" @onclick="LoadAsync">Отменить</button>
+            <button class="btn btn-primary" disabled="@saving" @onclick="SaveAsync">Сохранить</button>
+        </div>
+    </div>
+}
+
+@code {
+    private SmtpSettings? settings;
+    private string testTo = string.Empty;
+    private bool saving;
+    private bool testing;
+    private string? errorMessage;
+    private string? savedMessage;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        errorMessage = null;
+        savedMessage = null;
+
+        try
+        {
+            settings = await Api.GetSmtpSettingsAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (settings is null)
+        {
+            return;
+        }
+
+        errorMessage = null;
+        savedMessage = null;
+        saving = true;
+
+        try
+        {
+            await Api.SaveSmtpSettingsAsync(settings);
+            savedMessage = "Настройки почты сохранены.";
+            settings = await Api.GetSmtpSettingsAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        if (settings is null)
+        {
+            return;
+        }
+
+        errorMessage = null;
+        savedMessage = null;
+        testing = true;
+
+        try
+        {
+            await Api.TestSmtpAsync(new SmtpTestRequest { Settings = settings, To = testTo });
+            savedMessage = $"Тестовое письмо отправлено на {testTo}.";
+        }
+        catch (HttpRequestException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            testing = false;
+        }
+    }
+}

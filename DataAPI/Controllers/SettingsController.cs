@@ -146,6 +146,63 @@ public class SettingsController : ControllerBase
         {
             throw new ArgumentException("Срок актуальности цен — от 0 до 3660 дней.");
         }
+
+        if (string.IsNullOrWhiteSpace(settings.Analysis.TransitSource))
+        {
+            settings.Analysis.TransitSource = TransitSources.Max;
+        }
+
+        if (!TransitSources.IsValid(settings.Analysis.TransitSource))
+        {
+            throw new ArgumentException("Некорректный источник товара в пути.");
+        }
+
+        var seasonality = settings.Seasonality ??= new SeasonalitySettings();
+
+        if (!SeasonalityModes.IsValid(seasonality.Mode) || !SeasonalityLevels.IsValid(seasonality.Level))
+        {
+            throw new ArgumentException("Некорректный режим или уровень сезонности.");
+        }
+
+        if (seasonality.HistoryYears < 1 || seasonality.HistoryYears > 5)
+        {
+            throw new ArgumentException("Глубина истории для сезонности — от 1 до 5 лет.");
+        }
+
+        if (seasonality.MinMonths < 12 || seasonality.MinMonths > 60)
+        {
+            throw new ArgumentException("Минимум месяцев истории для профиля — от 12 до 60.");
+        }
+
+        if (seasonality.Strength < 0 || seasonality.Strength > 1)
+        {
+            throw new ArgumentException("Сила учёта сезонности — от 0 до 1.");
+        }
+
+        if (seasonality.MinIndex <= 0 || seasonality.MinIndex > 1 || seasonality.MaxIndex < 1 || seasonality.MaxIndex > 10)
+        {
+            throw new ArgumentException("Границы индекса сезонности: 0 < минимум ≤ 1 ≤ максимум ≤ 10.");
+        }
+
+        var orders = settings.Orders ??= new PurchaseOrderSettings();
+
+        foreach (var (title, value) in new[] { ("Адрес для ответов", orders.ReplyTo), ("Скрытая копия", orders.CopyTo) })
+        {
+            if (!string.IsNullOrWhiteSpace(value) && PurchaseOrderSendingService.ParseAddresses(value).Count == 0)
+            {
+                throw new ArgumentException($"{title}: укажите корректный email.");
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(orders.BuyerGln) && !orders.BuyerGln.Trim().All(char.IsDigit))
+        {
+            throw new ArgumentException("GLN организации должен состоять из цифр (обычно 13).");
+        }
+
+        if (!string.IsNullOrWhiteSpace(orders.EdiOutboxFolder) && !Path.IsPathFullyQualified(orders.EdiOutboxFolder.Trim()))
+        {
+            throw new ArgumentException("Каталог ЭДО должен быть полным путём на сервере API (например, C:\\EDI\\Outbox).");
+        }
     }
 
     private void ValidateImportSettings(ImportSettings settings)

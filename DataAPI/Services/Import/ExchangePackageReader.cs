@@ -566,7 +566,7 @@ public class ExchangePackageReader
         return ImportSections.Resolve(stem)
                ?? throw new ImportFormatException(
                    $"По имени файла «{name}» не удалось определить раздел. Назовите файл по разделу "
-                   + "(units, branches, productGroups, productCategories, products, stocks, flows) или задайте имя в настройках импорта.");
+                   + "(units, branches, productGroups, productCategories, products, suppliers, supplierPrices, stocks, flows) или задайте имя в настройках импорта.");
     }
 
     public static IEnumerable<string> SplitList(string? value) =>

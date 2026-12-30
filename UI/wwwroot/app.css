@@ -603,6 +603,7 @@ a:hover, .btn-link:hover {
     border-radius: 0.5rem;
     padding: 0.6rem 0.9rem;
     background: var(--app-surface, var(--bs-body-bg));
+    color: var(--bs-body-color);
 }
 
 .offer-row-selected {
@@ -612,4 +613,28 @@ a:hover, .btn-link:hover {
 
 .offer-row-disabled {
     opacity: 0.6;
+}
+
+/* ---------- Отчёт «Сезонность» ---------- */
+.season-table .season-product {
+    min-width: 220px;
+}
+
+.season-table .season-cell {
+    min-width: 46px;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Карточка заказа поставщику ---------- */
+.order-lines input.form-control-sm {
+    min-width: 80px;
+}
+
+.order-lines th:first-child,
+.order-lines td:first-child {
+    padding-left: 1rem;
+}
+
+.order-lines td:nth-child(2) {
+    min-width: 200px;
 }

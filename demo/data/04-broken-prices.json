@@ -1,0 +1,24 @@
+{
+  "format": "PharmacyAI.Exchange",
+  "version": 1,
+  "source": "Прайс АО НПК «Катрен» (с ошибкой)",
+  "sections": {
+    "supplierPrices": {
+      "mode": "Full",
+      "items": [
+        {
+          "supplierId": "sup-katren",
+          "productId": "p-paracetamol",
+          "price": "36,10",
+          "multiplicity": 10
+        },
+        {
+          "supplierId": "sup-katren",
+          "productId": "p-ibuprofen",
+          "price": "семьдесят",
+          "multiplicity": 10
+        }
+      ]
+    }
+  }
+}

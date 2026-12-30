@@ -4,6 +4,8 @@
 источник (файл или каталог), режим загрузки, загружаемые разделы и одно расписание. Все справочники и
 регистры можно передать одним файлом — пакетом обмена.
 
+Демо-набор для показа (2 года продаж, 48 товаров, 5 поставщиков) и сценарий демонстрации — в каталоге `demo/`.
+
 Образцы: `UI/wwwroot/samples/exchange-sample.json`, `exchange-sample.xml`, `exchange-sample-csv.zip`
 (в интерфейсе — ссылки в заголовке блока «Импорт данных»).
 
@@ -16,11 +18,11 @@
 | Раздел | Другие имена | Поля |
 |---|---|---|
 | `units` | unit, единицы | **Id**, Code, Name, ShortName |
-| `branches` | branch, филиалы, склады | **Id**, Code, Name, Address, IsActive (true/false, по умолчанию true) |
+| `branches` | branch, филиалы, склады | **Id**, Code, Name, Address, IsActive (true/false, по умолчанию true), Gln (GLN точки доставки для ЭДО) |
 | `productGroups` | groups, группы | **Id**, Code, Name, ParentId, SortOrder |
 | `productCategories` | categories, категории | **Id**, Code, Name, Description |
 | `products` | product, товары, номенклатура | **Id**, Name, DeliveryDays, StorageLife, UnitId (по умолчанию `unit-pcs`), PurchaseUnitId, PurchaseUnitRatio (≥ 1), MinPurchaseQuantity, GroupId, CategoryId, Price |
-| `suppliers` | supplier, vendors, поставщики, контрагенты | **Name**, Id, Code, Inn, Kpp, Priority (0 — обычный, 1 — главный, 2 — следующий…), DeliveryDays, MinOrderAmount, Phone, Email, Address, Comment, IsActive |
+| `suppliers` | supplier, vendors, поставщики, контрагенты | **Name**, Id, Code, Inn, Kpp, Priority (0 — обычный, 1 — главный, 2 — следующий…), DeliveryDays, MinOrderAmount, Phone, Email, Address, Comment, IsActive, Gln (13 цифр, для ЭДО), OrderChannel (`Email`, `Edi`, `Manual`; по умолчанию `Email`) |
 | `supplierPrices` | prices, pricelist, цены поставщиков, цены, прайс | **SupplierId**, **ProductId**, **Price** (за базовую единицу товара), SupplierProductCode, MinQuantity, Multiplicity (≥ 1), Available, DeliveryDays, ValidFrom, ValidTo |
 | `stocks` | stock, остатки | Id, **ProductId**, BranchId (по умолчанию `branch-main`), Quantity, Reserve, Transit |
 | `flows` | flow, движения, продажи | Id, **Date**, **ProductId**, BranchId, QuantityIncome, QuantityOutcome, ReserveIncome, ReserveOutcome |

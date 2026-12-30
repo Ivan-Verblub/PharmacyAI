@@ -31,6 +31,12 @@ namespace DataAPI.Models
         public string Comment { get; set; } = string.Empty;
         public bool IsActive { get; set; } = true;
 
+        /// <summary>GLN поставщика — идентификатор участника ЭДО.</summary>
+        public string Gln { get; set; } = string.Empty;
+
+        /// <summary>Способ отправки заказов по умолчанию: Email | Edi | Manual.</summary>
+        public string OrderChannel { get; set; } = PurchaseOrderChannels.Email;
+
         public bool IsPriority => Priority > 0;
     }
 

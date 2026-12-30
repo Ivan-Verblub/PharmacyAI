@@ -1,0 +1,524 @@
+@page "/purchase-orders"
+@rendermode InteractiveServer
+@using System.Globalization
+@using BlazorBootstrap
+@using UI.Models
+@using UI.Components.Shared
+@inject ApiClient Api
+@inject NavigationManager Navigation
+
+<PageTitle>Заказы поставщикам</PageTitle>
+
+<h1>Заказы поставщикам</h1>
+
+<PageHint Summary="документы «Заказ поставщику»: формирование из рекомендаций, отправка и учёт товара в пути.">
+    <li>«Создать из рекомендаций» собирает рекомендации с выбранным поставщиком в черновики: один заказ на пару «поставщик + филиал». Рекомендации, уже попавшие в заказ, повторно не берутся.</li>
+    <li>Статусы: Черновик → Отправлен → В пути → Получен. Отменённый заказ можно вернуть в черновик. Строки меняются только в черновике.</li>
+    <li>Отправленные заказы и заказы «В пути» учитываются в расчёте потребности как товар в пути (источник — «Настройки» → «Учёт товара в пути»).</li>
+    <li>Щелчок по номеру открывает карточку заказа: отправка по почте или через ЭДО, печать PDF, выгрузка Excel и XML, приёмка.</li>
+    <li>Красная отметка «просрочен» — ожидаемая дата поставки прошла, а заказ ещё не получен.</li>
+</PageHint>
+
+<div class="summary-tiles mb-3">
+    @foreach (var status in TileStatuses)
+    {
+        var item = Summary(status);
+        <button type="button"
+                class="summary-tile text-start @(statusFilter == status ? "border-primary" : string.Empty)"
+                @onclick="() => SetStatusAsync(statusFilter == status ? string.Empty : status)">
+            <div class="text-muted small">@StatusTitle(status)</div>
+            <div class="fs-5 fw-semibold">@item.Count</div>
+            <div class="small text-muted">@Money(item.Amount)</div>
+        </button>
+    }
+</div>
+
+<div class="toolbar">
+    <div class="d-flex flex-wrap gap-2 align-items-end">
+        <div>
+            <label class="form-label small mb-1">Статус</label>
+            <select class="form-select" @bind="statusFilter" @bind:after="ApplyAsync">
+                <option value="">Все</option>
+                <option value="Open">Открытые (отправлен, в пути)</option>
+                @foreach (var status in PurchaseOrderStatuses.All)
+                {
+                    <option value="@status">@PurchaseOrderStatuses.Title(status)</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label class="form-label small mb-1">Поставщик</label>
+            <select class="form-select" @bind="supplierFilter" @bind:after="ApplyAsync">
+                <option value="">Все поставщики</option>
+                @foreach (var supplier in suppliers)
+                {
+                    <option value="@supplier.Id">@supplier.Name</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label class="form-label small mb-1">Филиал</label>
+            <select class="form-select" @bind="branchFilter" @bind:after="ApplyAsync">
+                <option value="">Все филиалы</option>
+                @foreach (var branch in branches)
+                {
+                    <option value="@branch.Id">@branch.Name</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label class="form-label small mb-1">Дата с</label>
+            <input class="form-control" type="date" @bind="dateFrom" @bind:after="ApplyAsync" />
+        </div>
+        <div>
+            <label class="form-label small mb-1">по</label>
+            <input class="form-control" type="date" @bind="dateTo" @bind:after="ApplyAsync" />
+        </div>
+        <div>
+            <label class="form-label small mb-1">Поиск</label>
+            <input class="form-control" placeholder="Номер или комментарий" @bind="search" @bind:after="ApplyAsync" />
+        </div>
+        <div class="form-check mb-2">
+            <input class="form-check-input" type="checkbox" id="onlyOverdue" @bind="onlyOverdue" @bind:after="ApplyAsync" />
+            <label class="form-check-label" for="onlyOverdue">Только просроченные</label>
+        </div>
+    </div>
+
+    <AuthorizeView Roles="Administrator,Manager">
+        <div class="d-flex flex-wrap gap-2">
+            <Button Color="ButtonColor.Secondary" Outline="true" @onclick="OpenNewAsync">Новый заказ</Button>
+            <Button Color="ButtonColor.Primary" @onclick="OpenFromRecommendationsAsync">Создать из рекомендаций</Button>
+        </div>
+    </AuthorizeView>
+</div>
+
+@if (message is not null)
+{
+    <div class="alert alert-success">@message</div>
+}
+
+@if (errorMessage is not null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
+<EntityTable TItem="PurchaseOrderListItem"
+             Items="paged.Items"
+             Columns="columns"
+             KeySelector="x => x.Id"
+             @bind-SelectedIds="selectedIds"
+             SortColumn="sortColumn"
+             SortAscending="sortAscending"
+             SortChanged="OnSortChangedAsync"
+             ItemDoubleClicked="OpenCard" />
+
+@if (paged.TotalCount == 0 && loaded)
+{
+    <div class="text-muted mt-3">
+        Заказов нет. Рассчитайте рекомендации, выберите поставщиков и нажмите «Создать из рекомендаций».
+    </div>
+}
+
+<Pagination class="mt-3 justify-content-center"
+            TotalPages="TotalPages"
+            Page="page"
+            PageSize="pageSize"
+            TotalCount="paged.TotalCount"
+            PageChanged="OnPageChangedAsync" />
+
+<Modal @ref="fromRecommendationsModal" Title="Создать заказы из рекомендаций" Size="ModalSize.Large">
+    <BodyTemplate>
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label class="form-label">Филиал</label>
+                <select class="form-select" @bind="createRequest.BranchId">
+                    <option value="">Все филиалы</option>
+                    @foreach (var branch in branches)
+                    {
+                        <option value="@branch.Id">@branch.Name</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label">Поставщик</label>
+                <select class="form-select" @bind="createRequest.SupplierId">
+                    <option value="">Все поставщики</option>
+                    @foreach (var supplier in suppliers)
+                    {
+                        <option value="@supplier.Id">@supplier.Name</option>
+                    }
+                </select>
+            </div>
+            <div class="col-12">
+                <label class="form-label">Комментарий к заказам</label>
+                <input class="form-control" @bind="createRequest.Comment" />
+            </div>
+            <div class="col-12">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="onlyNotOrdered" @bind="createRequest.OnlyNotOrdered" />
+                    <label class="form-check-label" for="onlyNotOrdered">Только рекомендации, которых ещё нет в заказах</label>
+                </div>
+                <div class="form-text">
+                    Рекомендации без поставщика пропускаются: выберите поставщика на странице «Рекомендации».
+                    Ожидаемая дата поставки = сегодня + наибольший срок поставки по строкам.
+                </div>
+            </div>
+        </div>
+        @if (modalError is not null)
+        {
+            <div class="alert alert-danger mt-3 mb-0">@modalError</div>
+        }
+    </BodyTemplate>
+    <FooterTemplate>
+        <Button Color="ButtonColor.Secondary" @onclick="() => fromRecommendationsModal.HideAsync()">Отмена</Button>
+        <Button Color="ButtonColor.Primary" Disabled="saving" @onclick="CreateFromRecommendationsAsync">Создать</Button>
+    </FooterTemplate>
+</Modal>
+
+<Modal @ref="newOrderModal" Title="Новый заказ поставщику">
+    <BodyTemplate>
+        <div class="row g-3">
+            <div class="col-12">
+                <label class="form-label">Поставщик</label>
+                <select class="form-select" @bind="newRequest.SupplierId">
+                    <option value="">Выберите поставщика</option>
+                    @foreach (var supplier in suppliers.Where(x => x.IsActive))
+                    {
+                        <option value="@supplier.Id">@supplier.Name</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label">Филиал</label>
+                <select class="form-select" @bind="newRequest.BranchId">
+                    @foreach (var branch in branches)
+                    {
+                        <option value="@branch.Id">@branch.Name</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label">Ожидаемая дата</label>
+                <input class="form-control" type="date" @bind="newRequest.ExpectedDate" />
+            </div>
+            <div class="col-12">
+                <label class="form-label">Комментарий</label>
+                <input class="form-control" @bind="newRequest.Comment" />
+            </div>
+        </div>
+        @if (modalError is not null)
+        {
+            <div class="alert alert-danger mt-3 mb-0">@modalError</div>
+        }
+    </BodyTemplate>
+    <FooterTemplate>
+        <Button Color="ButtonColor.Secondary" @onclick="() => newOrderModal.HideAsync()">Отмена</Button>
+        <Button Color="ButtonColor.Primary" Disabled="@(saving || string.IsNullOrWhiteSpace(newRequest.SupplierId))" @onclick="CreateNewAsync">Создать и открыть</Button>
+    </FooterTemplate>
+</Modal>
+
+@code {
+    private static readonly CultureInfo Ru = CultureInfo.GetCultureInfo("ru-RU");
+
+    private static readonly string[] TileStatuses =
+    [
+        PurchaseOrderStatuses.Draft,
+        PurchaseOrderStatuses.Sent,
+        PurchaseOrderStatuses.InTransit,
+        PurchaseOrderStatuses.Received
+    ];
+
+    private List<EntityColumn<PurchaseOrderListItem>> columns = [];
+    private PagedResult<PurchaseOrderListItem> paged = new();
+    private List<PurchaseOrderStatusSummary> summary = [];
+    private HashSet<string> selectedIds = [];
+    private List<Supplier> suppliers = [];
+    private List<Branch> branches = [];
+
+    private string statusFilter = string.Empty;
+    private string supplierFilter = string.Empty;
+    private string branchFilter = string.Empty;
+    private DateTime? dateFrom;
+    private DateTime? dateTo;
+    private string search = string.Empty;
+    private bool onlyOverdue;
+
+    private Modal fromRecommendationsModal = default!;
+    private Modal newOrderModal = default!;
+    private CreateOrdersFromRecommendationsRequest createRequest = new();
+    private CreatePurchaseOrderRequest newRequest = new();
+
+    private string? message;
+    private string? errorMessage;
+    private string? modalError;
+    private bool saving;
+    private bool loaded;
+
+    private int page = 1;
+    private int pageSize = 20;
+    private EntityColumn<PurchaseOrderListItem>? sortColumn;
+    private bool sortAscending;
+
+    private int TotalPages => pageSize == 0 ? 0 : (int)Math.Ceiling(paged.TotalCount / (double)pageSize);
+
+    private static string Money(decimal value) => value.ToString("#,##0.00", Ru) + " ₽";
+
+    private static string StatusTitle(string status) => PurchaseOrderStatuses.Title(status);
+
+    public static string StatusBadge(string status) => status switch
+    {
+        PurchaseOrderStatuses.Draft => "text-bg-secondary",
+        PurchaseOrderStatuses.Sent => "text-bg-primary",
+        PurchaseOrderStatuses.InTransit => "text-bg-warning",
+        PurchaseOrderStatuses.Received => "text-bg-success",
+        PurchaseOrderStatuses.Cancelled => "text-bg-dark",
+        _ => "text-bg-light"
+    };
+
+    private PurchaseOrderStatusSummary Summary(string status) =>
+        summary.FirstOrDefault(x => x.Status == status) ?? new PurchaseOrderStatusSummary { Status = status };
+
+    protected override async Task OnInitializedAsync()
+    {
+        var query = System.Web.HttpUtility.ParseQueryString(new Uri(Navigation.Uri).Query);
+        statusFilter = query["status"] ?? string.Empty;
+
+        columns =
+        [
+            new EntityColumn<PurchaseOrderListItem>
+            {
+                Name = "Number",
+                Header = "Номер",
+                Width = 2,
+                ValueSelector = x => x.Number,
+                CellTemplate = x => @<div>
+                    <a href="@($"purchase-orders/{x.Id}")" class="fw-semibold">@x.DisplayNumber</a>
+                    <div class="small text-muted">@x.Date.ToString("dd.MM.yyyy")</div>
+                </div>
+            },
+            new EntityColumn<PurchaseOrderListItem>
+            {
+                Name = "SupplierName",
+                Header = "Поставщик",
+                Width = 3,
+                ValueSelector = x => x.SupplierName,
+                CellTemplate = x => @<div>
+                    <div>@x.SupplierName</div>
+                    <div class="small text-muted">@x.BranchName</div>
+                </div>
+            },
+            new EntityColumn<PurchaseOrderListItem>
+            {
+                Name = "Status",
+                Header = "Статус",
+                Width = 2,
+                ValueSelector = x => x.Status,
+                CellTemplate = x => @<div>
+                    <span class="badge @StatusBadge(x.Status)">@StatusTitle(x.Status)</span>
+                    @if (x.Overdue)
+                    {
+                        <span class="badge text-bg-danger ms-1">просрочен</span>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(x.SentVia))
+                    {
+                        <div class="small text-muted">@PurchaseOrderChannels.Title(x.SentVia) @x.SentAt?.ToLocalTime().ToString("dd.MM HH:mm")</div>
+                    }
+                </div>
+            },
+            new EntityColumn<PurchaseOrderListItem>
+            {
+                Name = "ExpectedDate",
+                Header = "Ожидается",
+                Width = 2,
+                ValueSelector = x => x.ExpectedDate,
+                CellTemplate = x => @<span class="@(x.Overdue ? "text-danger" : string.Empty)">
+                    @(x.ReceivedAt is { } received ? $"получен {received:dd.MM.yyyy}" : x.ExpectedDate?.ToString("dd.MM.yyyy"))
+                </span>
+            },
+            new EntityColumn<PurchaseOrderListItem>
+            {
+                Name = "LinesCount",
+                Header = "Строк",
+                Width = 1,
+                ValueSelector = x => x.LinesCount,
+                CellTemplate = x => @<span>@x.LinesCount</span>
+            },
+            new EntityColumn<PurchaseOrderListItem>
+            {
+                Name = "Amount",
+                Header = "Сумма",
+                Width = 2,
+                ValueSelector = x => x.Amount,
+                CellTemplate = x => @<span class="text-nowrap">@Money(x.Amount)</span>
+            }
+        ];
+
+        try
+        {
+            suppliers = (await Api.GetAll<Supplier>("api/suppliers")).OrderBy(x => x.Name).ToList();
+            branches = await Api.GetAll<Branch>("api/branches");
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            var filters = new Dictionary<string, string?>
+            {
+                ["status"] = statusFilter,
+                ["supplierId"] = supplierFilter,
+                ["from"] = dateFrom?.ToString("yyyy-MM-dd"),
+                ["to"] = dateTo?.ToString("yyyy-MM-dd"),
+                ["overdue"] = onlyOverdue ? "true" : null
+            };
+
+            paged = await Api.GetPaged<PurchaseOrderListItem>(
+                "api/purchaseorders",
+                page,
+                pageSize,
+                search,
+                sortColumn?.Name ?? "Number",
+                sortColumn is null || !sortAscending,
+                branchFilter,
+                filters);
+
+            summary = await Api.GetOrderSummaryAsync(branchFilter, supplierFilter);
+            errorMessage = null;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+
+        loaded = true;
+    }
+
+    private async Task ApplyAsync()
+    {
+        page = 1;
+        await LoadAsync();
+    }
+
+    private async Task SetStatusAsync(string status)
+    {
+        statusFilter = status;
+        await ApplyAsync();
+    }
+
+    private async Task OnSortChangedAsync(EntityColumn<PurchaseOrderListItem> column)
+    {
+        if (sortColumn?.Name == column.Name)
+        {
+            sortAscending = !sortAscending;
+        }
+        else
+        {
+            sortColumn = column;
+            sortAscending = column.Name is "SupplierName" or "Status";
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task OnPageChangedAsync(int newPage)
+    {
+        page = newPage;
+        await LoadAsync();
+    }
+
+    private void OpenCard(PurchaseOrderListItem item) => Navigation.NavigateTo($"purchase-orders/{item.Id}");
+
+    private async Task OpenFromRecommendationsAsync()
+    {
+        modalError = null;
+        createRequest = new CreateOrdersFromRecommendationsRequest
+        {
+            BranchId = string.IsNullOrWhiteSpace(branchFilter) ? null : branchFilter,
+            SupplierId = string.IsNullOrWhiteSpace(supplierFilter) ? null : supplierFilter
+        };
+        await fromRecommendationsModal.ShowAsync();
+    }
+
+    private async Task CreateFromRecommendationsAsync()
+    {
+        saving = true;
+        modalError = null;
+
+        try
+        {
+            createRequest.BranchId = string.IsNullOrWhiteSpace(createRequest.BranchId) ? null : createRequest.BranchId;
+            createRequest.SupplierId = string.IsNullOrWhiteSpace(createRequest.SupplierId) ? null : createRequest.SupplierId;
+
+            var result = await Api.CreateOrdersFromRecommendationsAsync(createRequest);
+            message = DescribeResult(result);
+            await fromRecommendationsModal.HideAsync();
+            await ApplyAsync();
+        }
+        catch (Exception ex)
+        {
+            modalError = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    public static string DescribeResult(CreateOrdersResult result)
+    {
+        var text = result.Orders.Count == 0
+            ? "Новых заказов нет."
+            : $"Создано заказов: {result.Orders.Count} ({string.Join(", ", result.Orders.Select(x => x.DisplayNumber))}), строк: {result.Lines}.";
+
+        if (result.SkippedWithoutSupplier > 0)
+        {
+            text += $" Без поставщика пропущено: {result.SkippedWithoutSupplier}.";
+        }
+
+        if (result.SkippedAlreadyOrdered > 0)
+        {
+            text += $" Уже в заказах: {result.SkippedAlreadyOrdered}.";
+        }
+
+        return text;
+    }
+
+    private async Task OpenNewAsync()
+    {
+        modalError = null;
+        newRequest = new CreatePurchaseOrderRequest
+        {
+            SupplierId = supplierFilter,
+            BranchId = string.IsNullOrWhiteSpace(branchFilter) ? branches.FirstOrDefault()?.Id ?? Branch.DefaultId : branchFilter
+        };
+        await newOrderModal.ShowAsync();
+    }
+
+    private async Task CreateNewAsync()
+    {
+        saving = true;
+        modalError = null;
+
+        try
+        {
+            var order = await Api.CreateOrderAsync(newRequest);
+            await newOrderModal.HideAsync();
+            Navigation.NavigateTo($"purchase-orders/{order.Id}");
+        }
+        catch (Exception ex)
+        {
+            modalError = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+}

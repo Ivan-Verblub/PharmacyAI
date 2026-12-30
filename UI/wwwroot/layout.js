@@ -72,3 +72,37 @@
 
     window.appLayout = { open: function () { setOpen(true); }, close: function () { setOpen(false); } };
 })();
+
+// Скачивание и просмотр файлов, полученных из API (заказы поставщикам).
+window.pharmacyFiles = {
+    toBlob: async function (contentType, streamRef) {
+        var buffer = await streamRef.arrayBuffer();
+        return new Blob([buffer], { type: contentType });
+    },
+    download: async function (fileName, contentType, streamRef) {
+        var blob = await window.pharmacyFiles.toBlob(contentType, streamRef);
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = fileName || 'file';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+    },
+    // Открывает файл в новой вкладке; если браузер заблокировал окно — скачивает файл.
+    open: async function (fileName, contentType, streamRef) {
+        var blob = await window.pharmacyFiles.toBlob(contentType, streamRef);
+        var url = URL.createObjectURL(blob);
+        var w = window.open(url, '_blank');
+        if (!w) {
+            var a = document.createElement('a');
+            a.href = url;
+            a.download = fileName || 'file';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+        }
+        setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    }
+};

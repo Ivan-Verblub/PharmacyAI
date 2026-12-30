@@ -143,9 +143,13 @@
             <label class="form-label">Наименование</label>
             <input class="form-control" @bind="branch.Name" />
         </div>
-        <div class="col-12">
+        <div class="col-md-8">
             <label class="form-label">Адрес</label>
             <input class="form-control" @bind="branch.Address" />
+        </div>
+        <div class="col-md-4">
+            <label class="form-label">GLN точки доставки</label>
+            <input class="form-control" inputmode="numeric" maxlength="13" @bind="branch.Gln" />
         </div>
         <div class="col-12">
             <div class="form-check">
@@ -225,6 +229,7 @@
             Code = branch.Code,
             Name = branch.Name,
             Address = branch.Address,
+            Gln = branch.Gln,
             IsActive = branch.IsActive
         };
 
