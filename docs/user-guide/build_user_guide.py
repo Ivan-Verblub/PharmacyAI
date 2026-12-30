@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Сборка руководства пользователя «Помощник закупок» в PDF.
+"""Сборка руководства пользователя «4iT Помощник закупок» в PDF (фирменный стиль 4iT).
 
 Запуск:  python3 docs/user-guide/build_user_guide.py [выходной.pdf]
-Нужны:   reportlab, шрифты Noto Sans и DejaVu Sans (Linux: fonts-noto-core, fonts-dejavu-core;
-         Windows: положите NotoSans-Regular.ttf, NotoSans-Bold.ttf, DejaVuSans.ttf, DejaVuSansMono.ttf
-         рядом со скриптом в папку fonts/).
-Скриншоты лежат в docs/user-guide/img/.
+Нужны:   reportlab, svglib, fonttools; шрифты Montserrat (лежат в fonts/) и DejaVu Sans / DejaVu Sans Mono
+         для формул и редких символов (Linux: fonts-dejavu-core; Windows: положите DejaVuSans.ttf и
+         DejaVuSansMono.ttf в fonts/).
+Брендбук 4iT: палитра #98CBF2, #326EB6, #24598D, нейтральные #19171A, #F4F4F4, #DBDBDB;
+заголовки — прописные, подзаголовки — Montserrat Medium, основной текст — Montserrat Light.
 """
 from __future__ import annotations
 
@@ -13,23 +14,28 @@ import os
 import sys
 from datetime import date
 
+from fontTools.ttLib import TTFont as FTFont
+from reportlab.graphics import renderPDF
+from reportlab.graphics.shapes import Group
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_LEFT
+from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import (BaseDocTemplate, CondPageBreak, Frame, Image, KeepTogether, NextPageTemplate,
-                                PageBreak, PageTemplate, Paragraph, Spacer, Table, TableStyle)
+from reportlab.platypus import (BaseDocTemplate, CondPageBreak, Flowable, Frame, Image, KeepTogether,
+                                NextPageTemplate, PageBreak, PageTemplate, Paragraph, Spacer, Table, TableStyle)
 from reportlab.platypus.tableofcontents import TableOfContents
+from svglib.svglib import svg2rlg
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IMG = os.path.join(HERE, "img")
+BRAND_IMG = os.path.join(IMG, "brand")
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "user-guide.pdf")
 
 # ---------------------------------------------------------------- шрифты
-FONT_DIRS = [os.path.join(HERE, "fonts"), "/usr/share/fonts/truetype/noto", "/usr/share/fonts/truetype/dejavu",
+FONT_DIRS = [os.path.join(HERE, "fonts"), "/usr/share/fonts/truetype/dejavu", "/usr/local/share/fonts/asi-document",
              r"C:\Windows\Fonts"]
 
 
@@ -41,14 +47,22 @@ def find_font(name: str) -> str:
     raise SystemExit(f"Не найден шрифт {name}. Положите его в {FONT_DIRS[0]}")
 
 
-pdfmetrics.registerFont(TTFont("Body", find_font("NotoSans-Regular.ttf")))
-pdfmetrics.registerFont(TTFont("Body-Bold", find_font("NotoSans-Bold.ttf")))
-pdfmetrics.registerFont(TTFont("Sym", find_font("DejaVuSans.ttf")))
-pdfmetrics.registerFont(TTFont("Mono", find_font("DejaVuSansMono.ttf")))
+FONTS = {
+    "Body": "Montserrat-Light.ttf",        # основной текст
+    "Body-Bold": "Montserrat-SemiBold.ttf",  # выделение в тексте
+    "Medium": "Montserrat-Medium.ttf",     # подзаголовки, шапки таблиц
+    "Head": "Montserrat-Regular.ttf",      # заголовки прописными
+    "Sym": "DejaVuSans.ttf",               # символы, которых нет в Montserrat
+    "Mono": "DejaVuSansMono.ttf",          # формулы
+}
+for alias, file in FONTS.items():
+    pdfmetrics.registerFont(TTFont(alias, find_font(file)))
 pdfmetrics.registerFontFamily("Body", normal="Body", bold="Body-Bold", italic="Body", boldItalic="Body-Bold")
+pdfmetrics.registerFontFamily("Medium", normal="Medium", bold="Body-Bold", italic="Medium", boldItalic="Body-Bold")
+pdfmetrics.registerFontFamily("Head", normal="Head", bold="Body-Bold", italic="Head", boldItalic="Body-Bold")
 
-# Символы, которых нет в Noto Sans, выводятся шрифтом DejaVu Sans.
-SYM_CHARS = set("√−→⌊⌈≥⌋⌉≤←↔✕")
+# Символы, которых нет в Montserrat, автоматически выводятся шрифтом DejaVu Sans.
+_CMAP = set(FTFont(find_font(FONTS["Body"])).getBestCmap())
 
 
 def fix(text: str) -> str:
@@ -58,46 +72,51 @@ def fix(text: str) -> str:
             in_tag = True
         elif ch == ">":
             in_tag = False
-        if not in_tag and ch in SYM_CHARS:
+        if not in_tag and ord(ch) > 127 and ord(ch) not in _CMAP:
             out.append(f'<font name="Sym">{ch}</font>')
         else:
             out.append(ch)
     return "".join(out)
 
 
-# ---------------------------------------------------------------- палитра и стили
-ACCENT = colors.HexColor("#2563A6")      # фирменный синий интерфейса «4iT»
-ACCENT_DARK = colors.HexColor("#1B4A7D")
-INK = colors.HexColor("#1F2328")
-MUTED = colors.HexColor("#5B636B")
-LINE = colors.HexColor("#D5DAE0")
-SOFT = colors.HexColor("#EEF3F9")
-NOTE_BG = colors.HexColor("#F6F8FA")
+# ---------------------------------------------------------------- фирменная палитра 4iT
+BRAND_LIGHT = colors.HexColor("#98CBF2")
+BRAND = colors.HexColor("#326EB6")
+BRAND_DARK = colors.HexColor("#24598D")
+BRAND_DEEP = colors.HexColor("#1E4A77")
+INK = colors.HexColor("#19171A")
+BG = colors.HexColor("#F4F4F4")
+LINE = colors.HexColor("#DBDBDB")
+MUTED = colors.HexColor("#5B5960")
+TINT = colors.HexColor("#EAF3FC")
 WARN_BG = colors.HexColor("#FFF6E0")
 WARN_LINE = colors.HexColor("#E0A800")
+TAGLINE = "автоматизация · ответственность · прозрачность · вовлеченность"
 
 PAGE_W, PAGE_H = A4
 MARGIN_X = 18 * mm
 CONTENT_W = PAGE_W - 2 * MARGIN_X
 
 st = {
-    "body": ParagraphStyle("body", fontName="Body", fontSize=9.8, leading=14.2, textColor=INK, spaceAfter=5),
-    "small": ParagraphStyle("small", fontName="Body", fontSize=8.4, leading=11.5, textColor=MUTED),
-    "caption": ParagraphStyle("caption", fontName="Body", fontSize=8.2, leading=11, textColor=MUTED,
+    "body": ParagraphStyle("body", fontName="Body", fontSize=9.6, leading=14.4, textColor=INK, spaceAfter=5),
+    "lead": ParagraphStyle("lead", fontName="Body", fontSize=10.4, leading=15.4, textColor=INK, spaceAfter=7),
+    "small": ParagraphStyle("small", fontName="Body", fontSize=8.3, leading=11.6, textColor=MUTED),
+    "caption": ParagraphStyle("caption", fontName="Body", fontSize=8, leading=11, textColor=MUTED,
                               alignment=TA_CENTER, spaceBefore=3, spaceAfter=10),
-    "h1": ParagraphStyle("h1", fontName="Body-Bold", fontSize=18, leading=23, textColor=ACCENT_DARK,
-                         spaceBefore=4, spaceAfter=10),
-    "h2": ParagraphStyle("h2", fontName="Body-Bold", fontSize=12.5, leading=16.5, textColor=INK,
+    "h1": ParagraphStyle("h1", fontName="Head", fontSize=17, leading=22, textColor=BRAND_DARK,
+                         spaceBefore=2, spaceAfter=2, textTransform="uppercase"),
+    "h2": ParagraphStyle("h2", fontName="Medium", fontSize=12, leading=16, textColor=INK,
                          spaceBefore=10, spaceAfter=5),
-    "h3": ParagraphStyle("h3", fontName="Body-Bold", fontSize=10.4, leading=14, textColor=ACCENT_DARK,
+    "h3": ParagraphStyle("h3", fontName="Medium", fontSize=10.2, leading=14, textColor=BRAND_DARK,
                          spaceBefore=7, spaceAfter=3),
-    "bullet": ParagraphStyle("bullet", fontName="Body", fontSize=9.8, leading=14, textColor=INK,
-                             leftIndent=13, bulletIndent=3, spaceAfter=2.5),
-    "cell": ParagraphStyle("cell", fontName="Body", fontSize=8.7, leading=11.8, textColor=INK),
-    "cellb": ParagraphStyle("cellb", fontName="Body-Bold", fontSize=8.7, leading=11.8, textColor=INK),
-    "head": ParagraphStyle("head", fontName="Body-Bold", fontSize=8.4, leading=11, textColor=colors.white),
-    "formula": ParagraphStyle("formula", fontName="Mono", fontSize=8.6, leading=12.4, textColor=INK),
-    "note": ParagraphStyle("note", fontName="Body", fontSize=9.2, leading=13, textColor=INK),
+    "bullet": ParagraphStyle("bullet", fontName="Body", fontSize=9.6, leading=14, textColor=INK,
+                             leftIndent=13, bulletIndent=3, spaceAfter=2.5, bulletFontName="Medium",
+                             bulletColor=BRAND),
+    "cell": ParagraphStyle("cell", fontName="Body", fontSize=8.5, leading=11.8, textColor=INK),
+    "cellb": ParagraphStyle("cellb", fontName="Medium", fontSize=8.5, leading=11.8, textColor=INK),
+    "head": ParagraphStyle("head", fontName="Medium", fontSize=8.2, leading=11, textColor=colors.white),
+    "formula": ParagraphStyle("formula", fontName="Mono", fontSize=8.4, leading=12.2, textColor=INK),
+    "note": ParagraphStyle("note", fontName="Body", fontSize=9, leading=13, textColor=INK),
 }
 
 
@@ -108,7 +127,7 @@ def P(text, style="body"):
 def bullets(items, numbered=False):
     res = []
     for i, it in enumerate(items, 1):
-        res.append(Paragraph(fix(it), st["bullet"], bulletText=f"{i}." if numbered else "•"))
+        res.append(Paragraph(fix(it), st["bullet"], bulletText=f"{i}." if numbered else "■"))
     return res
 
 
@@ -118,7 +137,7 @@ def table(rows, widths, header=True, first_bold=False):
         line = []
         for c_i, cell in enumerate(row):
             if header and r_i == 0:
-                line.append(P(cell, "head"))
+                line.append(P(cell.upper() if len(cell) < 40 else cell, "head"))
             elif first_bold and c_i == 0:
                 line.append(P(cell, "cellb"))
             elif isinstance(cell, str) and cell.startswith("§"):
@@ -129,33 +148,60 @@ def table(rows, widths, header=True, first_bold=False):
     t = Table(data, colWidths=[w * CONTENT_W for w in widths], repeatRows=1 if header else 0)
     style = [
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 5), ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-        ("TOPPADDING", (0, 0), (-1, -1), 3.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+        ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
         ("LINEBELOW", (0, 0), (-1, -1), 0.4, LINE),
-        ("BOX", (0, 0), (-1, -1), 0.5, LINE),
     ]
     if header:
-        style += [("BACKGROUND", (0, 0), (-1, 0), ACCENT)]
+        style += [("BACKGROUND", (0, 0), (-1, 0), BRAND_DARK),
+                  ("LINEBELOW", (0, 0), (-1, 0), 1.6, BRAND_LIGHT)]
         for i in range(2, len(rows), 2):
-            style.append(("BACKGROUND", (0, i), (-1, i), NOTE_BG))
+            style.append(("BACKGROUND", (0, i), (-1, i), BG))
+    else:
+        style += [("LINEABOVE", (0, 0), (-1, 0), 0.4, LINE)]
     t.setStyle(TableStyle(style))
     t.spaceAfter = 8
     t.spaceBefore = 2
     return t
 
 
-def note(text, kind="info"):
-    bg, line = (NOTE_BG, ACCENT) if kind == "info" else (WARN_BG, WARN_LINE)
-    t = Table([[P(text, "note")]], colWidths=[CONTENT_W])
+def note(text, kind="info", title=None):
+    bg, line = (TINT, BRAND) if kind == "info" else (WARN_BG, WARN_LINE)
+    if title is None:
+        title = "Совет" if kind == "info" else "Важно"
+    body = f'<font name="Medium" color="{line.hexval().replace("0x", "#")}">{title.upper()}</font><br/>{text}'
+    t = Table([[P(body, "note")]], colWidths=[CONTENT_W])
     t.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), bg),
-        ("LINEBEFORE", (0, 0), (0, -1), 2.5, line),
-        ("LEFTPADDING", (0, 0), (-1, -1), 9), ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-        ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+        ("LINEBEFORE", (0, 0), (0, -1), 3, line),
+        ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+        ("TOPPADDING", (0, 0), (-1, -1), 7), ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
     ]))
     t.spaceBefore = 3
     t.spaceAfter = 8
     return t
+
+
+def example(text):
+    return note(text, "info", "Пример")
+
+
+class Bar(Flowable):
+    """Фирменная плашка под заголовком главы: короткая синяя линия и голубой хвост."""
+
+    def __init__(self):
+        super().__init__()
+        self.height = 3 * mm
+
+    def wrap(self, aw, ah):
+        return aw, self.height
+
+    def draw(self):
+        c = self.canv
+        c.setFillColor(BRAND)
+        c.rect(0, 1.2 * mm, 22 * mm, 1.3 * mm, stroke=0, fill=1)
+        c.setFillColor(BRAND_LIGHT)
+        c.rect(23.5 * mm, 1.2 * mm, 8 * mm, 1.3 * mm, stroke=0, fill=1)
 
 
 def shot(name, caption, width=1.0, max_h=118 * mm):
@@ -171,9 +217,14 @@ def shot(name, caption, width=1.0, max_h=118 * mm):
     frame = Table([[img]], colWidths=[w + 2])
     frame.setStyle(TableStyle([
         ("BOX", (0, 0), (-1, -1), 0.6, LINE),
+        ("LINEBELOW", (0, 0), (-1, -1), 1.4, BRAND_LIGHT),
         ("LEFTPADDING", (0, 0), (-1, -1), 1), ("RIGHTPADDING", (0, 0), (-1, -1), 1),
         ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
     ]))
+    if caption.startswith("Рис."):
+        num, _, rest = caption.partition(". ")
+        num2, _, rest2 = rest.partition(". ")
+        caption = f'<font name="Medium" color="#326EB6">{num}. {num2}.</font> {rest2}'
     kt = KeepTogether([Spacer(1, 3), frame, P(caption, "caption")])
     kt._is_shot = True
     return kt
@@ -185,25 +236,33 @@ def glue_shots(flow):
     for f in flow:
         if getattr(f, "_is_shot", False):
             back = []
-            while out and len(back) < 4:
+            while out and len(back) < 5:
                 prev = out[-1]
                 if isinstance(prev, CondPageBreak):
                     out.pop()
                     continue
-                if isinstance(prev, Paragraph) and prev.style.name in ("body", "h1", "h2", "h3"):
+                if isinstance(prev, Bar):
+                    back.insert(0, out.pop())
+                    continue
+                if isinstance(prev, Paragraph) and prev.style.name in ("body", "lead", "h1", "h2", "h3"):
                     back.insert(0, out.pop())
                     if prev.style.name in ("h2", "h3"):
                         # заголовок главы прямо перед подзаголовком тоже держим вместе
-                        while out and isinstance(out[-1], CondPageBreak):
-                            out.pop()
+                        while out and isinstance(out[-1], (CondPageBreak, Bar)):
+                            item = out.pop()
+                            if isinstance(item, Bar):
+                                back.insert(0, item)
                         if out and isinstance(out[-1], Paragraph) and out[-1].style.name == "h1":
                             back.insert(0, out.pop())
+                        elif back and isinstance(back[0], Bar):
+                            out.append(back.pop(0))
                         break
                     if prev.style.name == "h1":
                         break
                     continue
                 break
-            if back and back[0].style.name in ("h1", "h2", "h3"):
+            first = back[0] if back else None
+            if first is not None and isinstance(first, Paragraph) and first.style.name in ("h1", "h2", "h3"):
                 out.append(CondPageBreak(30 * mm))
                 out.append(KeepTogether(back + f._content))
             else:
@@ -214,29 +273,69 @@ def glue_shots(flow):
     return out
 
 
+# ---------------------------------------------------------------- фирменная графика
+def _svg(name):
+    return svg2rlg(os.path.join(BRAND_IMG, name))
+
+
+def _tint(node, color):
+    """Перекрасить все фигуры рисунка (для водяного знака)."""
+    if isinstance(node, Group):
+        for ch in node.contents:
+            _tint(ch, color)
+    else:
+        if getattr(node, "fillColor", None) is not None:
+            node.fillColor = color
+        if getattr(node, "strokeColor", None) is not None:
+            node.strokeColor = None
+
+
+def draw_svg(canv, name, x, y, width, tint=None):
+    d = _svg(name)
+    if tint is not None:
+        _tint(d, tint)
+    k = width / d.width
+    d.scale(k, k)
+    d.width *= k
+    d.height *= k
+    renderPDF.draw(d, canv, x, y)
+    return d.height
+
+
 # ---------------------------------------------------------------- документ
 class GuideDoc(BaseDocTemplate):
     def __init__(self, filename, **kw):
         super().__init__(filename, pagesize=A4, leftMargin=MARGIN_X, rightMargin=MARGIN_X,
-                         topMargin=20 * mm, bottomMargin=18 * mm,
+                         topMargin=22 * mm, bottomMargin=19 * mm,
                          title="Руководство пользователя «4iT Помощник закупок»",
                          author="Perplexity Computer",
                          subject="Работа с системой рекомендаций закупок «4iT Помощник закупок»: импорт, анализ, "
-                                 "поставщики, заказы, отчёты",
-                         keywords="закупки, аптека, ABC/XYZ, руководство пользователя",
+                                 "поставщики, заказы, отчёты, настройки",
+                         keywords="4iT, закупки, аптека, ABC/XYZ, руководство пользователя",
                          creator="4iT Помощник закупок", **kw)
+        cover_frame = Frame(MARGIN_X + 4 * mm, 30 * mm, self.width - 8 * mm, PAGE_H - 30 * mm - 62 * mm, id="c")
         frame = Frame(self.leftMargin, self.bottomMargin, self.width, self.height, id="f")
         self.addPageTemplates([
-            PageTemplate(id="cover", frames=[frame], onPage=self._cover),
+            PageTemplate(id="cover", frames=[cover_frame], onPage=self._cover),
             PageTemplate(id="main", frames=[frame], onPageEnd=self._page),
         ])
         self._chapter = ""
+        self._head = None
 
     def handle_documentBegin(self):
         self._chapter = ""
         super().handle_documentBegin()
 
+    def handle_pageBegin(self):
+        self._head = None
+        super().handle_pageBegin()
+
     def afterFlowable(self, flowable):
+        # колонтитул: глава, с которой начинается страница
+        if self._head is None and "Action" not in type(flowable).__name__ \
+                and type(flowable).__name__ not in ("Spacer", "CondPageBreak", "PageBreak", "NextPageTemplate"):
+            is_h1 = isinstance(flowable, Paragraph) and flowable.style.name == "h1"
+            self._head = flowable.getPlainText() if is_h1 else self._chapter
         if isinstance(flowable, Paragraph):
             name = flowable.style.name
             if name == "toc_h":
@@ -253,30 +352,67 @@ class GuideDoc(BaseDocTemplate):
 
     def _cover(self, canv, doc):
         canv.saveState()
-        canv.setFillColor(ACCENT_DARK)
-        canv.rect(0, PAGE_H - 118 * mm, PAGE_W, 118 * mm, stroke=0, fill=1)
-        canv.setFillColor(ACCENT)
-        canv.rect(0, PAGE_H - 122 * mm, PAGE_W, 4 * mm, stroke=0, fill=1)
+        # фон — фирменный градиент, как на странице входа
+        p = canv.beginPath()
+        p.rect(0, 0, PAGE_W, PAGE_H)
+        canv.clipPath(p, stroke=0, fill=0)
+        canv.linearGradient(0, PAGE_H, PAGE_W, 0, (BRAND_DARK, BRAND, BRAND_LIGHT), (0, 0.62, 1), extend=True)
+        canv.restoreState()
+        canv.saveState()
+        # водяной знак — шестерёнка
+        canv.setFillAlpha(0.13)
+        draw_svg(canv, "favicon.svg", PAGE_W - 150 * mm + 60 * mm, -40 * mm, 150 * mm, tint=colors.white)
+        canv.restoreState()
+        canv.saveState()
+        draw_svg(canv, "logo-4it-white.svg", MARGIN_X + 4 * mm, PAGE_H - 44 * mm, 44 * mm)
+        canv.setFillColor(BRAND_LIGHT)
+        canv.setFont("Medium", 10.5)
+        canv.drawString(MARGIN_X + 4 * mm, PAGE_H - 53 * mm, "П О М О Щ Н И К   З А К У П О К")
+        canv.setFillColor(colors.white)
+        canv.setFont("Body", 8.5)
+        canv.drawString(MARGIN_X + 4 * mm, 14 * mm, TAGLINE)
         canv.restoreState()
 
     def _page(self, canv, doc):
         canv.saveState()
+        top = PAGE_H - 14 * mm
+        draw_svg(canv, "logo-4it.svg", MARGIN_X, top - 0.6 * mm, 11 * mm)
+        canv.setFont("Medium", 7.2)
+        canv.setFillColor(BRAND)
+        canv.drawString(MARGIN_X + 13.5 * mm, top + 0.6 * mm, "ПОМОЩНИК ЗАКУПОК")
+        canv.setFillColor(MUTED)
+        canv.setFont("Body", 7.6)
+        head = self._head or self._chapter
+        if head:
+            canv.drawRightString(PAGE_W - MARGIN_X, top + 0.6 * mm, head.upper()[:70])
         canv.setStrokeColor(LINE)
         canv.setLineWidth(0.5)
-        canv.line(MARGIN_X, PAGE_H - 13 * mm, PAGE_W - MARGIN_X, PAGE_H - 13 * mm)
-        canv.setFont("Body", 7.8)
+        canv.line(MARGIN_X, top - 2.6 * mm, PAGE_W - MARGIN_X, top - 2.6 * mm)
+        canv.setStrokeColor(BRAND)
+        canv.setLineWidth(1.4)
+        canv.line(MARGIN_X, top - 2.6 * mm, MARGIN_X + 22 * mm, top - 2.6 * mm)
+        # подвал
+        canv.setStrokeColor(LINE)
+        canv.setLineWidth(0.5)
+        canv.line(MARGIN_X, 13 * mm, PAGE_W - MARGIN_X, 13 * mm)
+        canv.setFont("Body", 7.4)
         canv.setFillColor(MUTED)
-        canv.drawString(MARGIN_X, PAGE_H - 11 * mm, "4iT Помощник закупок · Руководство пользователя")
-        if self._chapter:
-            canv.drawRightString(PAGE_W - MARGIN_X, PAGE_H - 11 * mm, self._chapter[:80])
-        canv.line(MARGIN_X, 12 * mm, PAGE_W - MARGIN_X, 12 * mm)
-        canv.drawRightString(PAGE_W - MARGIN_X, 8 * mm, f"Страница {doc.page}")
-        canv.drawString(MARGIN_X, 8 * mm, "4iT Помощник закупок")
+        canv.drawString(MARGIN_X, 8.5 * mm, "Руководство пользователя · " + TAGLINE)
+        canv.setFont("Medium", 8)
+        canv.setFillColor(BRAND_DARK)
+        canv.drawRightString(PAGE_W - MARGIN_X, 8.5 * mm, f"{doc.page}")
+        # фирменная полоса по нижнему краю
+        canv.setFillColor(BRAND_DARK)
+        canv.rect(0, 0, PAGE_W * 0.62, 2.2 * mm, stroke=0, fill=1)
+        canv.setFillColor(BRAND)
+        canv.rect(PAGE_W * 0.62, 0, PAGE_W * 0.26, 2.2 * mm, stroke=0, fill=1)
+        canv.setFillColor(BRAND_LIGHT)
+        canv.rect(PAGE_W * 0.88, 0, PAGE_W * 0.12, 2.2 * mm, stroke=0, fill=1)
         canv.restoreState()
 
 
 def H1(t):
-    return [CondPageBreak(60 * mm), Paragraph(t, st["h1"])]
+    return [CondPageBreak(60 * mm), Paragraph(t, st["h1"]), Bar(), Spacer(1, 3 * mm)]
 
 
 def H2(t):
@@ -292,34 +428,41 @@ def build():
     s = []
 
     # Обложка
-    cover_title = ParagraphStyle("ct", fontName="Body-Bold", fontSize=30, leading=36, textColor=colors.white)
-    cover_sub = ParagraphStyle("cs", fontName="Body", fontSize=13.5, leading=19, textColor=colors.HexColor("#DCE8F5"))
-    cover_brand = ParagraphStyle("cb", fontName="Body-Bold", fontSize=11, leading=14,
-                                 textColor=colors.HexColor("#A9C6E6"))
-    s += [Spacer(1, 12 * mm), Paragraph("4iT · ПОМОЩНИК ЗАКУПОК", cover_brand), Spacer(1, 8 * mm),
-          Paragraph("Руководство пользователя", cover_title), Spacer(1, 5 * mm),
+    cover_title = ParagraphStyle("ct", fontName="Head", fontSize=31, leading=38, textColor=colors.white)
+    cover_sub = ParagraphStyle("cs", fontName="Body", fontSize=13, leading=19, textColor=colors.white)
+    cover_txt = ParagraphStyle("cx", fontName="Body", fontSize=9, leading=13.5, textColor=colors.white)
+    s += [Spacer(1, 38 * mm), Paragraph("РУКОВОДСТВО<br/>ПОЛЬЗОВАТЕЛЯ", cover_title), Spacer(1, 6 * mm),
           Paragraph("Рекомендации закупок для аптечной сети: импорт данных, расчёт потребности, "
-                    "подбор поставщиков, заказы поставщикам и отчёты ABC/XYZ", cover_sub),
-          Spacer(1, 40 * mm)]
+                    "подбор поставщиков, заказы поставщикам, отчёты и настройки", cover_sub),
+          Spacer(1, 30 * mm)]
     who = [
-        ["Для кого", "Менеджеры по закупкам и наблюдатели"],
-        ["Где работает", "Веб-приложение: открывается в браузере на компьютере или телефоне"],
-        ["Редакция", f"от {date.today():%d.%m.%Y}"],
+        [P("ДЛЯ КОГО", "cellb"), P("Менеджеры по закупкам и наблюдатели, в том числе без опыта в закупках", "cell")],
+        [P("ГДЕ РАБОТАЕТ", "cellb"), P("Веб-приложение: открывается в браузере на компьютере или телефоне", "cell")],
+        [P("РЕДАКЦИЯ", "cellb"), P(f"от {date.today():%d.%m.%Y}", "cell")],
     ]
-    s.append(table(who, [0.22, 0.78], header=False, first_bold=True))
-    s.append(Spacer(1, 6 * mm))
-    s.append(P("В каждой странице программы есть строка «Как пользоваться» с кратким описанием. Это руководство "
-               "собирает те же подсказки в одном месте, дополняет их порядком работы, формулами и ответами на "
-               "частые вопросы.", "small"))
+    card = Table(who, colWidths=[0.27 * (CONTENT_W - 8 * mm), 0.73 * (CONTENT_W - 8 * mm)])
+    card.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), colors.white),
+        ("LINEBEFORE", (0, 0), (0, -1), 3, BRAND_LIGHT),
+        ("LINEBELOW", (0, 0), (-1, -2), 0.4, LINE),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 9), ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+        ("TOPPADDING", (0, 0), (-1, -1), 6.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 6.5),
+    ]))
+    s += [card, Spacer(1, 7 * mm)]
+    s.append(Paragraph("На каждой странице программы есть строка «Как пользоваться» с кратким описанием. Это "
+                       "руководство собирает те же подсказки в одном месте и дополняет их порядком работы, "
+                       "подробным описанием настроек, формулами и ответами на частые вопросы.", cover_txt))
     s += [NextPageTemplate("main"), PageBreak()]
 
     # Оглавление
     s.append(Paragraph("Содержание", ParagraphStyle("toc_h", parent=st["h1"])))
+    s += [Bar(), Spacer(1, 4 * mm)]
     toc = TableOfContents()
     toc.levelStyles = [
-        ParagraphStyle("t0", fontName="Body-Bold", fontSize=10.2, leading=15, leftIndent=0, spaceBefore=4,
-                       textColor=INK),
-        ParagraphStyle("t1", fontName="Body", fontSize=9.2, leading=12.6, leftIndent=12, textColor=MUTED),
+        ParagraphStyle("t0", fontName="Medium", fontSize=9.8, leading=15, leftIndent=0, spaceBefore=4,
+                       textColor=BRAND_DARK),
+        ParagraphStyle("t1", fontName="Body", fontSize=8.9, leading=12.6, leftIndent=12, textColor=INK),
     ]
     toc.dotsMinLevel = 0
     s += [toc, PageBreak()]
@@ -694,23 +837,263 @@ def build():
 
     # 13
     s += H1("13. Настройки организации")
-    s.append(P("Параметры действуют для текущей организации. Изменять их могут менеджеры и администраторы. После "
-               "изменений нажмите «Сохранить»; «Отменить» возвращает сохранённые значения."))
+    s.append(P("Страница «Настройки» определяет, как система считает закупку, выбирает поставщиков, оформляет "
+               "заказы и загружает данные. Настройки общие для всех пользователей организации. Изменять их могут "
+               "менеджеры и администраторы, наблюдатель видит значения, но поменять не может.", "lead"))
+    s += bullets([
+        "Поменяйте значения и нажмите «Сохранить» внизу страницы. «Отменить» возвращает последние сохранённые "
+        "значения.",
+        "Новые параметры действуют со следующего запуска «Анализа рекомендаций». Уже рассчитанные рекомендации "
+        "не меняются, пока анализ не запущен снова.",
+        "Меняйте по одной настройке за раз и сравнивайте результат анализа. Так проще понять, к чему привело "
+        "изменение.",
+    ])
+    s.append(note("Значения по умолчанию подобраны для типичной аптечной сети. Если вы только начинаете работать "
+                  "с системой, оставьте их как есть и возвращайтесь к настройкам, когда появятся вопросы к "
+                  "результатам расчёта."))
+
+    s += H2("13.1. Основные понятия")
+    s.append(P("Несколько терминов, которые встречаются в настройках. Их достаточно, чтобы уверенно работать "
+               "со страницей."))
     s.append(table([
-        ["Блок", "Что задаётся"],
-        ["Анализ закупок", "Период анализа истории (дней), период закупки по умолчанию, уровень сервиса (коэффициент "
-                           "Z), кто видит расчёт рекомендаций"],
-        ["Аномальные продажи", "Автоматическое выявление, порог отклонения p (3–5), минимальная кратность m, минимум "
-                               "дней с продажами, чем заменять аномалию (верхней границей или медианой), исключение "
-                               "аномалий в ABC/XYZ по умолчанию"],
-        ["ABC/XYZ-анализ", "Критерий, период, границы классов A, B, X, Y и периодичность XYZ по умолчанию"],
-        ["Сезонность", "Режим (годовой профиль или по окну анализа), глубина истории, сила учёта α, границы индекса"],
-        ["Учёт товара в пути", "Источник: наибольшее из остатков и заказов (по умолчанию, исключает двойной счёт), только заказы поставщикам, только поле «В пути» в остатках или их сумма"],
-        ["Заказы поставщикам", "Шаблон письма, адрес для ответа и копии, GLN организации, папка обмена ЭДО"],
-        ["Подбор поставщиков", "Алгоритм, допуск по цене, веса взвешенной оценки, предельный возраст цен, учёт "
-                               "партии, кратности и наличия"],
-        ["Импорт данных", "Источник, режимы, разделы и расписание (раздел 4)"],
+        ["Понятие", "Что это значит"],
+        ["Спрос", "Сколько товара покупатели берут за день. Система оценивает его по истории продаж"],
+        ["Период анализа", "Отрезок прошлого, по продажам которого оценивается спрос, например последние 90 дней"],
+        ["Период закупки", "Отрезок будущего, на который закупается товар, например следующий месяц"],
+        ["Страховой запас", "Небольшой запас сверх прогноза на случай, если продажи окажутся выше обычного или "
+                            "поставка задержится"],
+        ["Уровень сервиса", "Желаемая вероятность того, что товар не закончится до следующей поставки"],
+        ["Товар в пути", "Товар, который уже заказан или отгружен, но ещё не пришёл в аптеку"],
+        ["Аномальная продажа", "Разовый всплеск продаж, нехарактерный для товара: оптовая покупка, акция, "
+                               "ошибка учёта"],
+        ["Сезонность", "Регулярные колебания спроса по месяцам: средства от простуды зимой, солнцезащитные — летом"],
+        ["Приоритет поставщика", "Порядковое предпочтение поставщика: 1 — основной, 2 — запасной и т. д."],
+        ["Кратность", "Товар продаётся поставщиком только целыми упаковками или коробками, например по 10 штук"],
+        ["ЭДО", "Электронный документооборот: заказ уходит поставщику файлом через оператора (Контур, СБИС и др.)"],
+        ["GLN", "13-значный код участника ЭДО. Есть у организации, у каждой аптеки и у поставщика"],
+    ], [0.26, 0.74], first_bold=True))
+
+    s += H2("13.2. Анализ закупок")
+    s.append(P("Главные параметры расчёта: на какой истории оценивать спрос, на какой срок закупать и сколько "
+               "держать в запасе."))
+    s.append(shot("40-set-analysis.png", "Рис. 19. Блок «Анализ закупок»", max_h=70 * mm))
+    s.append(table([
+        ["Настройка", "Что означает", "По умолчанию и совет"],
+        ["Период анализа истории, дней", "За сколько последних дней система смотрит продажи, чтобы понять, сколько "
+                                         "товара обычно покупают. Короткий период быстрее замечает рост или спад, "
+                                         "но сильнее зависит от случайностей. Длинный период сглаживает колебания",
+         "90 дней. Обычно подходят 60–180 дней. Допустимо от 7 до 1098"],
+        ["Период закупки по умолчанию", "На какой срок вперёд рассчитывать закупку: неделя, месяц, квартал, полгода "
+                                        "или год. Значение подставляется на странице анализа, там его можно "
+                                        "поменять перед расчётом", "Месяц. Выберите срок, с которым вы обычно "
+                                                                   "заказываете товар"],
+        ["Уровень сервиса", "Насколько надёжно товар должен быть в наличии. Чем выше уровень, тем больше страховой "
+                            "запас: реже бывает «нет в наличии», но больше денег лежит в остатках",
+         "95 %. 90 % — если важна экономия, 98–99 % — если отсутствие товара недопустимо"],
+        ["Кто видит расчёт рекомендаций", "Кому показывать кнопку «Формула» с пошаговым расчётом: всем "
+                                          "пользователям или только менеджерам и администраторам",
+         "Все пользователи организации"],
+    ], [0.24, 0.48, 0.28], first_bold=True))
+    s.append(example("За 90 дней аптека продала 900 упаковок, то есть в среднем 10 в день. На месяц (31 день) "
+                     "нужно около 310 упаковок. При уровне сервиса 95 % система добавит небольшой страховой запас и "
+                     "вычтет то, что уже есть на полке и в пути."))
+
+    s += H2("13.3. Аномальные продажи")
+    s.append(P("Иногда товар продаётся в один день в десятки раз больше обычного: клиника купила коробку "
+               "бинтов, прошла акция или в учёте ошиблись. Если такой день не убрать, система решит, что спрос "
+               "вырос, и предложит закупить слишком много. Этот блок отвечает за поиск таких дней."))
+    s.append(shot("41-set-anomalies.png", "Рис. 20. Блок «Аномальные продажи»", max_h=70 * mm))
+    s.append(table([
+        ["Настройка", "Что означает", "По умолчанию и совет"],
+        ["Автоматически выявлять и исключать", "Система сама ищет подозрительные дни и не даёт им завышать "
+                                               "прогноз. Если выключить, учитываются только решения, принятые "
+                                               "вручную на странице «Аномальные продажи»", "Включено"],
+        ["Порог отклонения p", "Насколько день должен выделяться на фоне обычных продаж, чтобы считаться "
+                               "аномальным. Чем больше число, тем реже срабатывает проверка",
+         "3,5. Значение 3 находит больше всплесков, 5 — только очень резкие"],
+        ["Минимальная кратность m", "Во сколько раз продажи дня должны превышать обычный день (медиану). Защищает "
+                                    "товары с малыми продажами: если обычно продают 1 упаковку, то 2 упаковки — "
+                                    "ещё не аномалия", "2. Увеличьте до 3, если система отмечает слишком много "
+                                                       "дней"],
+        ["Минимум дней с продажами", "Сколько дней с продажами нужно, чтобы проверка вообще выполнялась. У нового "
+                                     "товара истории мало, и любой день может показаться необычным",
+         "8 дней"],
+        ["Чем заменять аномалию", "Какое количество подставить в расчёт вместо всплеска: верхнюю границу нормы "
+                                  "(день остаётся высоким, но правдоподобным) или медиану (обычный день)",
+         "Верхней границей нормы. Медиана — если всплески почти всегда ошибочные"],
+        ["Исключать аномалии в ABC/XYZ-анализе", "Убирать всплески и при построении отчёта ABC/XYZ, чтобы разовая "
+                                                 "оптовая продажа не переводила товар в более высокий класс",
+         "Включено. В самом отчёте флажок можно снять"],
+    ], [0.24, 0.48, 0.28], first_bold=True))
+    s.append(note("Решения «Исключить» и «Учитывать», принятые вручную на странице «Аномальные продажи», действуют "
+                  "всегда, даже если автоматическое выявление выключено."))
+
+    s += H2("13.4. ABC/XYZ-анализ")
+    s.append(P("Значения по умолчанию для отчёта «ABC/XYZ-анализ». <b>ABC</b> делит товары по вкладу в продажи: "
+               "A — небольшая группа товаров, которая даёт основную часть продаж, B — средние, C — остальные. "
+               "<b>XYZ</b> показывает, насколько ровно продаётся товар: X — стабильно, Y — с колебаниями, "
+               "Z — нерегулярно. В самом отчёте любые значения можно поменять для одного построения."))
+    s.append(shot("42-set-abcxyz.png", "Рис. 21. Блок «ABC/XYZ-анализ»", max_h=55 * mm))
+    s.append(table([
+        ["Настройка", "Что означает", "По умолчанию и совет"],
+        ["Период анализа, дней", "За какой срок брать продажи для отчёта", "365 дней: целый год учитывает все "
+                                                                          "сезоны"],
+        ["Критерий ABC", "По чему сравнивать вклад товара: количество проданных единиц, выручка (цена × "
+                         "количество) или частота продаж (в скольких днях товар покупали)",
+         "Количество продаж. Выручка — для финансовой оценки, частота — для решений об ассортименте"],
+        ["Периоды XYZ", "Какими отрезками сравнивать продажи для оценки стабильности: месяцами или неделями",
+         "Месяцы. Недели подходят для товаров, которые продаются каждый день"],
+        ["Граница A, % накопленной доли", "Товары, которые вместе дают первые A % продаж, попадают в класс A",
+         "80 %"],
+        ["Граница B, %", "Следующие товары до B % продаж попадают в класс B, остальные — в C", "95 %"],
+        ["Граница X, % вариации", "Насколько продажи по периодам могут отклоняться от среднего, чтобы товар считался "
+                                  "стабильным (класс X)", "10 %"],
+        ["Граница Y, %", "До этого отклонения товар относится к классу Y, при большем — к Z", "25 %"],
+    ], [0.24, 0.48, 0.28], first_bold=True))
+    s.append(example("Товар продаётся по 100, 95 и 105 упаковок в месяц. Колебания около 5 %, это класс X: "
+                     "запас можно держать небольшим. Если продажи 20, 150 и 40, колебания больше 25 %, это "
+                     "класс Z: товар лучше заказывать под потребность."))
+
+    s += H2("13.5. Подбор поставщиков")
+    s.append(P("Как система выбирает, у кого покупать каждую позицию, если один товар есть в прайсах нескольких "
+               "поставщиков. Порядок выбора: сначала ручной выбор в рекомендации, затем поставщик, закреплённый "
+               "за товаром, и только потом алгоритм из этого блока."))
+    s.append(shot("43-set-suppliers.png", "Рис. 22. Блок «Подбор поставщиков»", max_h=65 * mm))
+    s.append(table([
+        ["Настройка", "Что означает", "По умолчанию и совет"],
+        ["Алгоритм выбора", "Правило выбора поставщика: по приоритету, по минимальной цене, приоритет с допуском "
+                            "по цене, по сроку поставки или взвешенная оценка. Подробнее — в разделе 9.3",
+         "Приоритет с допуском по цене: основной поставщик, пока он не намного дороже других"],
+        ["Допуск по цене, %", "Насколько цена основного поставщика может быть выше самой низкой, чтобы его всё "
+                              "равно выбрали. Работает только для алгоритма «Приоритет с допуском»", "5 %"],
+        ["Срок действия цены, дней", "Цены из прайсов, которые не обновлялись дольше этого срока, не используются. "
+                                     "Защищает от заказа по устаревшим ценам", "0 — без ограничения. Поставьте "
+                                                                               "30, если прайсы приходят часто"],
+        ["Вес цены, срока и приоритета", "Только для взвешенной оценки: насколько важен каждый признак. Чем больше "
+                                         "вес, тем сильнее он влияет на выбор. Сумма весов обычно равна 1",
+         "0,6 / 0,25 / 0,15"],
+        ["Подбирать автоматически при анализе", "Назначать поставщика каждой рекомендации сразу при расчёте. Если "
+                                                "выключить, поставщиков выбирают вручную или кнопкой «Подобрать "
+                                                "поставщиков»", "Включено"],
+        ["Только приоритетные поставщики", "Если у товара есть цены основных (приоритетных) поставщиков, выбирать "
+                                           "только среди них", "Выключено"],
+        ["Учитывать минимальную партию и кратность", "Округлять количество до условий поставщика. Если он продаёт "
+                                                     "только коробками по 10 штук, вместо 7 штук будет 10",
+         "Включено"],
+        ["Исключать предложения без наличия", "Не выбирать поставщика, у которого по прайсу товара меньше, чем "
+                                              "нужно заказать", "Выключено. Включите, если прайсы содержат "
+                                                                "остатки поставщика"],
+    ], [0.24, 0.48, 0.28], first_bold=True))
+    s.append(example("Основной поставщик продаёт товар за 104 ₽, самый дешёвый — за 100 ₽. Разница 4 %, это в пределах "
+                     "допуска 5 %, поэтому заказ уйдёт основному поставщику. При цене 106 ₽ система выберет того, "
+                     "кто дешевле."))
+
+    s += H2("13.6. Сезонность")
+    s.append(P("Многие товары продаются по-разному в разные месяцы. Чтобы зимой не остаться без средств от "
+               "простуды, а летом не переплатить за них, система строит для каждого товара профиль по месяцам: "
+               "индекс 1,00 — обычный месяц, 1,40 — на 40 % больше обычного, 0,70 — на 30 % меньше. Профили видны "
+               "в отчёте «Сезонность»."))
+    s.append(shot("44-set-seasonality.png", "Рис. 23. Блок «Сезонность»", max_h=80 * mm))
+    s.append(table([
+        ["Настройка", "Что означает", "По умолчанию и совет"],
+        ["Режим", "«Годовой профиль по истории» — индексы месяцев считаются по продажам прошлых лет. «Только по "
+                  "окну анализа» — учитывается лишь тенденция последних дней без годового профиля. «Не учитывать» "
+                  "— сезонность отключена", "Годовой профиль по истории"],
+        ["История для профиля, лет", "За сколько прошлых лет брать продажи для профиля (от 1 до 5). Чем больше лет, "
+                                     "тем надёжнее профиль", "2 года"],
+        ["Уровень профиля", "Чей профиль использовать: самого товара, его группы или товара, а при нехватке данных "
+                            "— группы. Новый товар так получает профиль похожих товаров",
+         "Товар, при нехватке данных — группа"],
+        ["Минимум месяцев истории", "Сколько полных месяцев продаж нужно товару, чтобы строить собственный профиль",
+         "12 месяцев"],
+        ["Сила учёта α", "Насколько сильно применять сезонность: 0 — не применять, 1 — полностью. Промежуточные "
+                         "значения смягчают колебания", "0,8"],
+        ["Индекс не ниже / не выше", "Пределы индекса месяца, чтобы единичный необычный год не дал слишком "
+                                     "маленькую или слишком большую закупку", "0,5 и 2,5"],
+        ["Учитывать день недели", "Для коротких периодов закупки учитывать, что в разные дни недели продажи "
+                                  "разные, например в выходные меньше", "Включено"],
+    ], [0.24, 0.48, 0.28], first_bold=True))
+
+    s += H2("13.7. Учёт товара в пути")
+    s.append(P("Товар, который уже заказан, но ещё не пришёл, нужно вычесть из новой закупки, иначе его закажут "
+               "второй раз. Информация о нём может приходить из двух мест: из остатков учётной системы (колонка "
+               "«В пути») и из заказов поставщикам в этой программе."))
+    s.append(shot("45-set-transit.png", "Рис. 24. Блок «Учёт товара в пути»", max_h=45 * mm))
+    s.append(table([
+        ["Вариант", "Когда выбирать"],
+        ["Наибольшее из остатков и заказов", "Вариант по умолчанию. Подходит, когда заказы есть и в учётной "
+                                             "системе, и здесь: берётся большее значение, поэтому товар не "
+                                             "считается дважды"],
+        ["Только заказы поставщикам", "Заказы оформляются только в этой программе, а учётная система товар в пути "
+                                      "не передаёт"],
+        ["Только поле «В пути» в остатках", "Заказы ведутся в учётной системе, а эта программа используется только "
+                                            "для расчёта"],
+        ["Сумма остатков «в пути» и заказов", "В колонке «В пути» учётная система передаёт только перемещения между "
+                                              "аптеками, а заказы поставщикам оформляются здесь"],
+    ], [0.34, 0.66], first_bold=True))
+    s.append(P("Заказ учитывается, пока он в статусе «Отправлен» или «В пути», и только по ещё не полученному "
+               "количеству. Если ожидаемая дата поставки позже конца периода закупки, такой заказ не уменьшает "
+               "текущую закупку."))
+
+    s += H2("13.8. Заказы поставщикам")
+    s.append(P("Как выглядят письма с заказами и куда сохраняются файлы ЭДО. Эти значения подставляются в окно "
+               "«Отправить поставщику», где их можно поправить перед отправкой."))
+    s.append(shot("46-set-orders.png", "Рис. 25. Блок «Заказы поставщикам»", max_h=100 * mm))
+    s.append(table([
+        ["Настройка", "Что означает", "По умолчанию и совет"],
+        ["Тема письма", "Тема письма с заказом. Слова в фигурных скобках заменяются данными заказа (см. таблицу "
+                        "ниже)", "Заказ {number} от {date} — {organization}"],
+        ["Текст письма", "Текст письма поставщику с теми же подстановками", "Приветствие, номер, сумма, адрес "
+                                                                             "доставки и просьба подтвердить заказ"],
+        ["Адрес для ответа (Reply-To)", "Куда придёт ответ поставщика, когда он нажмёт «Ответить». Если пусто — на "
+                                        "общий адрес отправителя", "Укажите общий ящик отдела закупок"],
+        ["Скрытая копия (закупщикам)", "Кому отправлять копию каждого заказа. Поставщик эти адреса не видит. "
+                                       "Несколько адресов — через запятую", "Пусто"],
+        ["Прикладывать PDF / Excel", "Какие файлы заказа вкладывать в письмо: PDF для печати, Excel для загрузки в "
+                                     "программу поставщика", "Оба включены"],
+        ["После отправки сразу «В пути»", "Сразу считать отправленный заказ отгруженным. Если выключено, статус «В "
+                                          "пути» ставится вручную после подтверждения поставщика",
+         "Выключено"],
+        ["GLN покупателя (ЭДО)", "13-значный код вашей организации в системе ЭДО. Его выдаёт оператор ЭДО или "
+                                 "ассоциация GS1", "Нужен только для отправки через ЭДО"],
+        ["Папка исходящих документов ЭДО", "Папка на сервере, в которую программа записывает файлы заказов. "
+                                           "Оттуда их забирает программа оператора ЭДО",
+         "Путь сообщает ИТ-специалист или оператор ЭДО"],
+    ], [0.24, 0.48, 0.28], first_bold=True))
+    s.append(Spacer(1, 3 * mm))
+    s.append(P("Подстановки, которые можно использовать в теме и тексте письма:"))
+    s.append(table([
+        ["Подстановка", "Что вставляется"],
+        ["{number}", "Номер заказа, например ЗП-000004"],
+        ["{date}", "Дата заказа"],
+        ["{organization}", "Название вашей организации"],
+        ["{supplier}", "Название поставщика"],
+        ["{branch}", "Аптека и адрес доставки"],
+        ["{amount}", "Сумма заказа"],
+        ["{expected}", "Ожидаемая дата поставки (только в тексте письма)"],
     ], [0.25, 0.75], first_bold=True))
+
+    s += H2("13.9. Импорт данных и расписание")
+    s.append(P("Последний блок страницы задаёт, откуда и как загружать справочники, остатки, продажи и прайсы. "
+               "Поля блока и режимы загрузки описаны в разделе 4. Кнопка «Расписание» открывает окно "
+               "автоматической загрузки:"))
+    s.append(table([
+        ["Поле", "Что означает"],
+        ["Режим повтора", "Через интервал (несколько раз в день), ежедневно, по выбранным дням недели или "
+                          "ежемесячно"],
+        ["Интервал, сек.", "Как часто проверять источник в режиме «Через интервал». 3600 — раз в час"],
+        ["Время начала и окончания", "В какие часы разрешена загрузка, например с 08:00 до 18:00"],
+        ["Повторять каждые N дней", "Для ежедневного режима: 1 — каждый день, 2 — через день"],
+        ["Дни недели / День месяца", "В какие дни запускать загрузку для недельного и месячного режима"],
+        ["Пропускать праздники", "Не загружать в праздничные дни"],
+        ["Запустить сразу после сохранения", "Первая загрузка выполнится сразу, не дожидаясь расписания"],
+        ["Останавливать при ошибке", "Если загрузка завершилась ошибкой, следующие запуски не выполняются, пока "
+                                     "ошибку не исправят"],
+        ["Максимальное число попыток", "Сколько раз повторить загрузку при временной ошибке, например если файл "
+                                       "ещё не дописан"],
+    ], [0.3, 0.7], first_bold=True))
+    s.append(note("Включите «Не загружать повторно неизменённые файлы». Тогда при частом расписании система не "
+                  "будет заново загружать те же файлы, а «Последние загрузки» останутся читаемыми."))
 
     # 14
     s += H1("14. Методика расчёта")
