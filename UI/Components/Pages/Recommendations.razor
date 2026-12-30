@@ -345,13 +345,13 @@
                 Width = 1,
                 WrapMode = CellWrapMode.Wrap,
                 ValueSelector = recommendation => recommendation.SupplierAmount,
-                CellTemplate = recommendation => @<span class="text-nowrap" title="@(recommendation.HasOverpay ? $"Лучшая цена {Money(recommendation.BestPrice ?? 0)}" : "")">
-                    @(recommendation.SupplierAmount is { } amount ? Money(amount) : "—")
+                CellTemplate = recommendation => @<div title="@(recommendation.HasOverpay ? $"Лучшая цена {Money(recommendation.BestPrice ?? 0)}" : "")">
+                    <span class="text-nowrap">@(recommendation.SupplierAmount is { } amount ? Money(amount) : "—")</span>
                     @if (recommendation.HasOverpay)
                     {
-                        <span class="badge bg-warning text-dark d-inline-block">дороже</span>
+                        <div><span class="badge bg-warning text-dark mt-1">дороже</span></div>
                     }
-                </span>
+                </div>
             },
 
             new EntityColumn<Recommendation>

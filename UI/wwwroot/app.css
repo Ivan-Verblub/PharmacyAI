@@ -603,6 +603,7 @@ a:hover, .btn-link:hover {
     border-radius: 0.5rem;
     padding: 0.6rem 0.9rem;
     background: var(--app-surface, var(--bs-body-bg));
+    color: var(--bs-body-color);
 }
 
 .offer-row-selected {
